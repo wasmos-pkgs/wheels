@@ -404,16 +404,18 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
 def install_sanitized_cc_wrappers(tc_dir: pathlib.Path) -> None:
     """Wrap `<tc>/bin/wasm64-submilli-linux-musl-{clang,clang++,gcc,g++,cc,c++}` so setup.py
     scripts (e.g. Pillow) that inject host `-I/usr/include` or `-L/usr/lib` never poison cross-builds.
+    Runs under `/usr/bin/python3 -I -S` with only `os`/`sys` so host `PYTHONPATH`/`sitecustomize`
+    never interferes with the compiler wrapper.
     """
     filter_py = tc_dir / "bin/_wasmos_cc_filter.py"
     filter_py.write_text(
-        f"""#!/usr/bin/env python3
-import os, pathlib, sys
+        f"""#!/usr/bin/python3 -IS
+import os, sys
 mode = sys.argv[1]
 raw_args = sys.argv[2:]
-tc_root = pathlib.Path(__file__).resolve().parents[1]
-clang = str(tc_root / ("llvm/bin/clang++" if mode == "cxx" else "llvm/bin/clang"))
-sysroot = str(tc_root / "sysroot")
+tc_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+clang = os.path.join(tc_root, "llvm/bin/clang++" if mode == "cxx" else "llvm/bin/clang")
+sysroot = os.path.join(tc_root, "sysroot")
 
 BAD_INC = {{"/usr/include", "/usr/local/include", "/usr/include/x86_64-linux-gnu"}}
 BAD_LIB = {{"/usr/lib", "/usr/local/lib", "/lib", "/lib64", "/usr/lib64", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu"}}
@@ -439,7 +441,7 @@ for i, a in enumerate(raw_args):
 extra = []
 if mode == "cxx" or any(a.endswith((".cc", ".cpp", ".cxx", ".C")) for a in cleaned):
     extra.append("-fwasm-exceptions")
-    if (tc_root / "sysroot/include/c++/v1").is_dir():
+    if os.path.isdir(os.path.join(sysroot, "include/c++/v1")):
         extra.append(f"-isystem{{sysroot}}/include/c++/v1")
 
 os.execv(clang, [clang, "--target={TRIPLE}", f"--sysroot={{sysroot}}", *extra, *cleaned])
@@ -449,11 +451,11 @@ os.execv(clang, [clang, "--target={TRIPLE}", f"--sysroot={{sysroot}}", *extra, *
     filter_py.chmod(0o755)
     for name in ("clang", "gcc", "cc"):
         p = tc_dir / f"bin/{TRIPLE}-{name}"
-        p.write_text(f'#!/bin/sh\nexec python3 "$(dirname "$0")/_wasmos_cc_filter.py" cc "$@"\n', encoding="utf-8")
+        p.write_text(f'#!/bin/sh\nexec /usr/bin/python3 -IS "$(dirname "$0")/_wasmos_cc_filter.py" cc "$@"\n', encoding="utf-8")
         p.chmod(0o755)
     for name in ("clang++", "g++", "c++"):
         p = tc_dir / f"bin/{TRIPLE}-{name}"
-        p.write_text(f'#!/bin/sh\nexec python3 "$(dirname "$0")/_wasmos_cc_filter.py" cxx "$@"\n', encoding="utf-8")
+        p.write_text(f'#!/bin/sh\nexec /usr/bin/python3 -IS "$(dirname "$0")/_wasmos_cc_filter.py" cxx "$@"\n', encoding="utf-8")
         p.chmod(0o755)
 
 
@@ -610,6 +612,10 @@ def main() -> None:
         if libc_sym.is_symlink() and str(os.readlink(libc_sym)).startswith("/"):
             libc_sym.unlink()
             shutil.copy2(rootfs_dir / "lib/libc.so", libc_sym)
+        # Remove target wasm64 `python*` executables from sysroot/bin so host PATH never resolves them
+        for py_exe in (sysroot / "bin").glob("python*"):
+            if py_exe.exists() or py_exe.is_symlink():
+                py_exe.unlink()
 
     build_static_pic_libs(tc_dir, sysroot, cache_dir)
     build_libcxx(tc_dir, sysroot, cache_dir)

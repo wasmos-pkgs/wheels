@@ -190,14 +190,17 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: wheels-*
-          path: all-wheels
-          merge-multiple: true
+          path: all-wheels-raw
 
       - name: Upload wheels to GitHub Release ${{ env.RELEASE_TAG }} & publish PEP 503 index to gh-pages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p all-wheels
+          # Copy sequentially so shared `cp38-abi3` wheels from multiple Python jobs never race
+          find all-wheels-raw -type f -name '*.whl' -print0 | sort -z | while IFS= read -r -d '' whl; do
+            cp -f "$whl" all-wheels/
+          done
           ls -lh all-wheels/*.whl || true
           WHEEL_COUNT=$(ls -1 all-wheels/*.whl 2>/dev/null | wc -l | tr -d ' ')
           echo "Collected $WHEEL_COUNT wheel(s)"
