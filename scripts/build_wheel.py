@@ -750,6 +750,10 @@ def build_pyo3_wheel(
                     shutil.copytree(child, stage / child.name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
                 elif child.suffix in (".py", ".pyi"):
                     shutil.copy2(child, stage / child.name)
+        for extra_pkg in entry.get("extra_packages") or []:
+            ep_src = py_src_dir / extra_pkg
+            if ep_src.is_dir() and not (stage / extra_pkg).exists():
+                shutil.copytree(ep_src, stage / extra_pkg, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
         # Maturin mixed Rust/Python layout: when `<pkg>/__init__.py` exists and `module-name`
         # has no dot, place the native extension at `<pkg>/<pkg>.cpython-313-...so` so `<pkg>/__init__.py`

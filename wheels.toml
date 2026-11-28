@@ -260,6 +260,8 @@ pypi = "tiktoken"
 version = "latest"
 driver = "pyo3"
 pyo3_module = "tiktoken._tiktoken"
+cargo_features = ["python"]
+extra_packages = ["tiktoken_ext"]
 
 [[wheel]]
 name = "watchfiles"
