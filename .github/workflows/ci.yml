@@ -77,7 +77,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/wasmos-sdk/cached-sysroot
-          key: wasmos-wheels-sysroot-v3-${{ hashFiles('scripts/prepare_sdk.py') }}
+          key: wasmos-wheels-sysroot-v4-${{ hashFiles('scripts/prepare_sdk.py') }}
 
       - name: Prepare WasmOS Wheel SDK
         env:

@@ -295,6 +295,7 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
             "llvm/cmake",
             "llvm/utils/llvm-lit",
             "third-party",
+            "libc",
             "runtimes",
             "libcxx",
             "libcxxabi",

@@ -535,21 +535,21 @@ def build_setuptools_wheel(
             prev_cfg = scfg.read_text(encoding="utf-8") + "\n\n" if scfg.is_file() else ""
             scfg.write_text(prev_cfg + str(entry["setup_cfg"]) + "\n", encoding="utf-8")
 
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "wheel",
-                "--no-deps",
-                "--no-build-isolation",
-                "--wheel-dir",
-                str(raw_out),
-                str(src_dir),
-            ],
-            env=env,
-            check=True,
-        )
+        pip_cmd = [
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--no-build-isolation",
+            "--wheel-dir",
+            str(raw_out),
+        ]
+        for cs in entry.get("config_settings") or []:
+            pip_cmd.append(f"--config-settings={cs}")
+        pip_cmd.append(str(src_dir))
+
+        subprocess.run(pip_cmd, env=env, check=True)
         whls = list(raw_out.glob("*.whl"))
         if len(whls) != 1:
             raise RuntimeError(f"Expected 1 built wheel in {raw_out}, found {whls}")

@@ -52,8 +52,10 @@ driver = "setuptools"
 name = "cbor2"
 pypi = "cbor2"
 version = "latest"
-driver = "setuptools"
-setup_env = { CBOR2_BUILD_C_EXTENSION = "1" }
+driver = "pyo3"
+cargo_manifest = "rust/Cargo.toml"
+pyo3_module = "cbor2._cbor2"
+python_source = "python"
 
 [[wheel]]
 name = "regex"
@@ -229,7 +231,7 @@ pypi = "pillow"
 version = "latest"
 driver = "setuptools"
 setup_env = { ZLIB_ROOT = "/tmp/wasmos-sdk/sysroot", JPEG_ROOT = "/tmp/wasmos-sdk/sysroot", MAX_CONCURRENCY = "4" }
-setup_cfg = "[build_ext]\ndisable-platform-guessing = True\nzlib = enable\njpeg = enable"
+config_settings = ["platform-guessing=disable", "zlib=enable", "jpeg=enable"]
 
 [[wheel]]
 name = "lxml"
@@ -277,8 +279,8 @@ version = "latest"
 driver = "pyo3"
 
 [[wheel]]
-name = "safetensors"
-pypi = "safetensors"
+name = "uuid-utils"
+pypi = "uuid-utils"
 version = "latest"
 driver = "pyo3"
 
