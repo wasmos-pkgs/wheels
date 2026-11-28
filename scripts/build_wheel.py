@@ -613,17 +613,36 @@ def build_pyo3_wheel(
 
         pyproj_path = src_dir / "pyproject.toml"
         pyproj = tomllib.loads(pyproj_path.read_text(encoding="utf-8")) if pyproj_path.is_file() else {}
-        maturin = (pyproj.get("tool") or {}).get("maturin") or {}
+        tool_tbl = pyproj.get("tool") or {}
+        maturin = tool_tbl.get("maturin") or {}
+        sr_exts = (tool_tbl.get("setuptools-rust") or {}).get("ext-modules") or []
+        sr_ext = sr_exts[0] if sr_exts else {}
         project = pyproj.get("project") or {}
 
-        manifest_rel = entry.get("cargo_manifest") or maturin.get("manifest-path") or "Cargo.toml"
+        manifest_rel = (
+            entry.get("cargo_manifest")
+            or maturin.get("manifest-path")
+            or sr_ext.get("path")
+            or "Cargo.toml"
+        )
         manifest_path = (src_dir / manifest_rel).resolve()
         cargo_doc = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
         lib_section = cargo_doc.get("lib") or {}
         crate_lib_name = (lib_section.get("name") or cargo_doc["package"]["name"]).replace("-", "_")
 
-        module_name = entry.get("pyo3_module") or maturin.get("module-name") or crate_lib_name
-        py_src_rel = entry.get("python_source") or maturin.get("python-source") or "."
+        module_name = (
+            entry.get("pyo3_module")
+            or maturin.get("module-name")
+            or sr_ext.get("target")
+            or crate_lib_name
+        )
+        py_src_rel = entry.get("python_source") or maturin.get("python-source")
+        if not py_src_rel:
+            top_cand = module_name.split(".")[0]
+            if (src_dir / "python" / top_cand / "__init__.py").is_file():
+                py_src_rel = "python"
+            else:
+                py_src_rel = "."
         py_src_dir = (src_dir / py_src_rel).resolve()
 
         # Guard against crates (e.g. `orjson`) whose `build.rs` checks host `#[cfg(target_arch = "x86_64")]`
@@ -732,7 +751,13 @@ def build_pyo3_wheel(
                 elif child.suffix in (".py", ".pyi"):
                     shutil.copy2(child, stage / child.name)
 
-        so_rel = pathlib.Path(*module_name.split("."))
+        # Maturin mixed Rust/Python layout: when `<pkg>/__init__.py` exists and `module-name`
+        # has no dot, place the native extension at `<pkg>/<pkg>.cpython-313-...so` so `<pkg>/__init__.py`
+        # does not shadow a top-level `<pkg>.so` and `from .<pkg> import *` succeeds!
+        if "." not in module_name and (stage / module_name / "__init__.py").is_file():
+            so_rel = pathlib.Path(module_name, module_name)
+        else:
+            so_rel = pathlib.Path(*module_name.split("."))
         so_dst = stage / f"{so_rel.as_posix()}{EXT_SUFFIX}"
         so_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(built_so, so_dst)

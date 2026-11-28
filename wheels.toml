@@ -35,6 +35,7 @@ name = "ujson"
 pypi = "ujson"
 version = "latest"
 driver = "setuptools"
+cflags = "-DDOUBLE_CONVERSION_CORRECT_DOUBLE_OPERATIONS=1"
 
 [[wheel]]
 name = "simplejson"
@@ -220,12 +221,6 @@ version = "latest"
 driver = "setuptools"
 
 [[wheel]]
-name = "kiwisolver"
-pypi = "kiwisolver"
-version = "latest"
-driver = "setuptools"
-
-[[wheel]]
 name = "pillow"
 pypi = "pillow"
 version = "latest"
@@ -271,6 +266,7 @@ name = "tiktoken"
 pypi = "tiktoken"
 version = "latest"
 driver = "pyo3"
+pyo3_module = "tiktoken._tiktoken"
 
 [[wheel]]
 name = "watchfiles"
