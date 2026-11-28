@@ -176,6 +176,7 @@ name = "ujson"
 pypi = "ujson"
 version = "latest"
 driver = "setuptools"
+cflags = "-DDOUBLE_CONVERSION_CORRECT_DOUBLE_OPERATIONS=1"
 setup_env = { UJSON_BUILD_NO_STRIP = "1" }
 
 [[wheel]]

@@ -370,7 +370,9 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
             "-fPIC",
             "-fwasm-exceptions",
             "-fexceptions",
-            "-std=c11",
+            "-fvisibility=hidden",
+            "-D_LIBUNWIND_HIDE_SYMBOLS=1",
+            "-std=c23",
             f"-I{llvm_dir / 'libunwind/include'}",
             f"-I{llvm_dir / 'libunwind/src'}",
             "-c",
@@ -588,10 +590,7 @@ def main() -> None:
             shutil.copy2(rootfs_dir / "lib/libc.so", libc_sym)
 
     build_static_pic_libs(tc_dir, sysroot, cache_dir)
-    try:
-        build_libcxx(tc_dir, sysroot, cache_dir)
-    except Exception as exc:
-        print(f"[WARN] Optional libc++/libc++abi build failed ({exc}); C/Rust wheels unaffected", flush=True)
+    build_libcxx(tc_dir, sysroot, cache_dir)
 
     fix_pkgconfig_prefixes(sysroot)
 
