@@ -3,6 +3,12 @@ name: Build & Publish linux_wasm64 Wheels
 on:
   push:
     branches: [main]
+    tags:
+      - "wheels-v*"
+      - "release-*"
+    paths-ignore:
+      - "**/*.md"
+  pull_request:
     paths-ignore:
       - "**/*.md"
   workflow_dispatch:
@@ -16,9 +22,9 @@ on:
         type: string
         default: "3.12,3.13,3.14"
       publish:
-        description: "Upload wheels to GitHub Release wheels-v1 and deploy PEP 503 index to GitHub Pages"
+        description: "Upload wheels to GitHub Release wheels-v<abi> and deploy PEP 503 index to GitHub Pages (/v<abi>/simple/)"
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
@@ -32,12 +38,14 @@ concurrency:
 
 env:
   WASMOS_OCI_ORG: wasmos-pkgs
-  RELEASE_TAG: wheels-v1
 
 jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
+      abi_major: ${{ steps.plan.outputs.abi_major }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      toolchain_digest: ${{ steps.plan.outputs.toolchain_digest }}
       batches: ${{ steps.plan.outputs.batches }}
       python_versions: ${{ steps.plan.outputs.python_versions }}
       should_publish: ${{ steps.plan.outputs.should_publish }}
@@ -46,15 +54,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+
+      - name: Run wheels pipeline unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
       - id: plan
         run: |
+          ABI_MAJOR=$(python3 -c 'import importlib.util, pathlib; s=importlib.util.spec_from_file_location("ft","scripts/fetch-toolchain.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.get_abi_major(pathlib.Path("toolchain.toml")))')
+          TC_DIGEST=$(python3 -c 'import importlib.util, pathlib; s=importlib.util.spec_from_file_location("ft","scripts/fetch-toolchain.py"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.get_toolchain_digest(pathlib.Path("toolchain.toml")))')
           PKGS="${{ inputs.packages || 'all' }}"
           PY_VERS="${{ inputs.python_versions || '3.12,3.13,3.14' }}"
           BATCHES=$(python3 scripts/plan_matrix.py --packages "$PKGS" --python-versions "$PY_VERS" --batch-size 6)
           PY_JSON=$(python3 -c 'import json, sys; print(json.dumps([v.strip() for v in sys.argv[1].split(",") if v.strip()]))' "$PY_VERS")
+          echo "abi_major=$ABI_MAJOR" >> "$GITHUB_OUTPUT"
+          echo "release_tag=wheels-v$ABI_MAJOR" >> "$GITHUB_OUTPUT"
+          echo "toolchain_digest=$TC_DIGEST" >> "$GITHUB_OUTPUT"
           echo "batches=$BATCHES" >> "$GITHUB_OUTPUT"
           echo "python_versions=$PY_JSON" >> "$GITHUB_OUTPUT"
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref_type }}" == "tag" ]]; then
             echo "should_publish=true" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.publish }}" == "true" ]]; then
             echo "should_publish=true" >> "$GITHUB_OUTPUT"
@@ -69,7 +86,7 @@ jobs:
       fail-fast: false
       matrix:
         python_version: ${{ fromJson(needs.plan.outputs.python_versions) }}
-    name: Prepare SDK (Python ${{ matrix.python_version }})
+    name: Prepare SDK (ABI v${{ needs.plan.outputs.abi_major }}, Python ${{ matrix.python_version }})
     steps:
       - uses: actions/checkout@v4
 
@@ -83,28 +100,24 @@ jobs:
         with:
           python-version: ${{ matrix.python_version }}
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rust-src
-
       - name: Cache static PIC sysroot libraries
         uses: actions/cache@v4
         with:
           path: /tmp/wasmos-sdk/cached-sysroot
-          key: wasmos-wheels-sysroot-v4-${{ hashFiles('scripts/prepare_sdk.py') }}
-          restore-keys: |
-            wasmos-wheels-sysroot-v4-
+          key: wasmos-wheels-sysroot-abi${{ needs.plan.outputs.abi_major }}-${{ hashFiles('toolchain.toml', 'scripts/prepare_sdk.py') }}
 
-      - name: Prepare WasmOS Wheel SDK (Python ${{ matrix.python_version }})
+      - name: Prepare WasmOS Wheel SDK (ABI v${{ needs.plan.outputs.abi_major }}, Python ${{ matrix.python_version }})
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           PY_NODOT="${{ matrix.python_version }}"
           PY_NODOT="${PY_NODOT//./}"
           python3 scripts/prepare_sdk.py --sdk-dir /tmp/wasmos-sdk --python-version "${{ matrix.python_version }}"
           tar --zstd -cf /tmp/wasmos-sdk.tar.zst -C /tmp/wasmos-sdk \
-            toolchain sysroot rust-sysroot pic-target cross-python sdk-python-version.txt \
+            toolchain sysroot pic-target cross-python \
+            sdk-python-version.txt sdk-abi-major.txt sdk-toolchain-digest.txt \
             wasm64_rust_pic_linker.py wasm64-rust-pic-linker.sh "pyo3-wasm64-cp${PY_NODOT}.txt"
 
       - uses: actions/upload-artifact@v4
@@ -121,7 +134,7 @@ jobs:
       max-parallel: 16
       matrix:
         batch: ${{ fromJson(needs.plan.outputs.batches) }}
-    name: Build ${{ matrix.batch.label }}
+    name: Build ${{ matrix.batch.label }} (ABI v${{ needs.plan.outputs.abi_major }})
     steps:
       - uses: actions/checkout@v4
 
@@ -144,10 +157,6 @@ jobs:
             hatchling hatch-vcs hatch-fancy-pypi-readme flit-core \
             poetry-core editables pathspec packaging tomli versioneer
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rust-src
-
       - name: Download prepared WasmOS Wheel SDK (Python ${{ matrix.batch.python_version }})
         uses: actions/download-artifact@v4
         with:
@@ -161,6 +170,7 @@ jobs:
           python3 scripts/build_wheel.py "${{ matrix.batch.packages }}" \
             --sdk-dir /tmp/wasmos-sdk \
             --python-version "${{ matrix.batch.python_version }}" \
+            --abi "${{ needs.plan.outputs.abi_major }}" \
             --dist-dir dist \
             --continue-on-error
 
@@ -192,33 +202,41 @@ jobs:
           pattern: wheels-*
           path: all-wheels-raw
 
-      - name: Upload wheels to GitHub Release ${{ env.RELEASE_TAG }} & publish PEP 503 index to gh-pages
+      - name: Upload wheels to GitHub Release ${{ needs.plan.outputs.release_tag }} & publish /v${{ needs.plan.outputs.abi_major }}/simple/ to gh-pages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ABI_MAJOR: ${{ needs.plan.outputs.abi_major }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          TC_DIGEST: ${{ needs.plan.outputs.toolchain_digest }}
         run: |
           mkdir -p all-wheels
-          # Copy sequentially so shared `cp38-abi3` wheels from multiple Python jobs never race
           find all-wheels-raw -type f -name '*.whl' -print0 | sort -z | while IFS= read -r -d '' whl; do
             cp -f "$whl" all-wheels/
           done
           ls -lh all-wheels/*.whl || true
           WHEEL_COUNT=$(ls -1 all-wheels/*.whl 2>/dev/null | wc -l | tr -d ' ')
-          echo "Collected $WHEEL_COUNT wheel(s)"
+          echo "Collected $WHEEL_COUNT wheel(s) for ABI v${ABI_MAJOR}"
           if [[ "$WHEEL_COUNT" -eq 0 ]]; then
             echo "No wheels built; skipping publish"
             exit 1
           fi
 
-          if ! gh release view "${{ env.RELEASE_TAG }}" >/dev/null 2>&1; then
-            gh release create "${{ env.RELEASE_TAG }}" \
-              --title "WasmOS linux_wasm64 Python Wheels" \
-              --notes "Prebuilt cp312/cp313/cp314 linux_wasm64 wheels for WasmOS (wasm64-submilli-linux-musl)."
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" \
+              --title "WasmOS ABI v${ABI_MAJOR} linux_wasm64 Python Wheels" \
+              --notes "Prebuilt cp312/cp313/cp314 linux_wasm64 wheels for WasmOS ABI v${ABI_MAJOR} (toolchain ${TC_DIGEST})."
           fi
 
-          # Fetch previous wheels.json if published on Release so partial rebuilds merge cleanly
-          gh release download "${{ env.RELEASE_TAG }}" -p "wheels.json" -D prev-meta --clobber 2>/dev/null || true
+          gh release download "${RELEASE_TAG}" -p "wheels.json" -D prev-meta --clobber 2>/dev/null || true
+          gh release upload "${RELEASE_TAG}" all-wheels/*.whl --clobber
 
-          gh release upload "${{ env.RELEASE_TAG }}" all-wheels/*.whl --clobber
+          # Preserve existing gh-pages contents (other ABI directories like v1/ or legacy simple/)
+          if git clone --depth 1 --branch gh-pages "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" site 2>/dev/null; then
+            rm -rf "site/v${ABI_MAJOR}"
+          else
+            mkdir -p site
+            git -C site init -b gh-pages
+          fi
 
           EXTRA_ARG=""
           if [[ -f prev-meta/wheels.json ]]; then
@@ -227,15 +245,19 @@ jobs:
           python3 scripts/build_index.py \
             --wheels-dir all-wheels \
             $EXTRA_ARG \
-            --out-dir site \
-            --release-base-url "https://github.com/${{ github.repository }}/releases/download/${{ env.RELEASE_TAG }}"
+            --abi "${ABI_MAJOR}" \
+            --toolchain-digest "${TC_DIGEST}" \
+            --out-dir "site/v${ABI_MAJOR}" \
+            --release-base-url "https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}"
 
-          gh release upload "${{ env.RELEASE_TAG }}" site/wheels.json --clobber
+          gh release upload "${RELEASE_TAG}" "site/v${ABI_MAJOR}/wheels.json" --clobber
+          touch site/.nojekyll
 
-          git -C site init -b gh-pages
           git -C site config user.name "github-actions[bot]"
           git -C site config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C site add -A
-          git -C site commit -m "chore(index): publish PEP 503 wheel index (${{ github.sha }})"
-          git -C site push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" gh-pages:gh-pages
-          gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
+          if ! git -C site diff --cached --quiet; then
+            git -C site commit -m "chore(index): publish ABI v${ABI_MAJOR} PEP 503 wheel index (${{ github.sha }})"
+            git -C site push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:gh-pages
+            gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
+          fi

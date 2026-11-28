@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Prepare `/tmp/wasmos-sdk` for cross-compiling `linux_wasm64` Python wheels:
-  1. Pulls `wasmos-pkgs/toolchain:latest` into `<sdk>/toolchain` (from GHCR or `sdk-v0.2.0` release fallback)
-  2. Merges `musl`, `zlib`, `bzip2`, `xz`, `sqlite`, `ncurses`, `openssl`, `python` directly into `<sdk>/toolchain/sysroot`
-     (and symlinks `<sdk>/sysroot -> toolchain/sysroot` so `wasm64-submilli-linux-musl-clang` finds all headers/libs by default)
-  3. Builds static `-fPIC` C libraries (`libyaml`, `jpeg-9f`, `libpng`, `libxml2`, `libxslt`) + LLVM 21 `libc++`/`libc++abi`
-  4. Prepares the PIC Rust `wasm64-submilli-linux-musl` `build-std` sysroot (`libc` 0.2.195) + `pyo3` config
-  5. Generates `<sdk>/cross-python/{sitecustomize.py,_wasmos_sysconfigdata.py}` for host CPython 3.13 cross-builds
+  1. Fetches the digest-pinned WasmOS toolchain (`postlink`, `llvm`, `musl`, `libcxx`, `rustc`)
+     from `wasmos-pkgs/toolchain` using `toolchain.toml` (never `:latest`).
+  2. Pulls `musl`, `zlib`, `bzip2`, `xz`, `sqlite`, `ncurses`, `openssl`, and `python*`
+     by immutable `@sha256:<manifest_digest>` from `ghcr.io/wasmos-pkgs/index:v<abi>` into `<sdk>/toolchain/sysroot`.
+  3. Builds static `-fPIC` C libraries (`libyaml`, `jpeg-9f`, `libpng`, `libxml2`, `libxslt`).
+  4. Derives the PIC `cdylib` Rust target JSON directly from `<sdk>/toolchain/rustc/bin/rustc`
+     (single target source of truth, M0-04) and generates `pyo3` config.
+  5. Generates `<sdk>/cross-python/{sitecustomize.py,_wasmos_sysconfigdata.py}`.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -19,17 +22,22 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import urllib.error
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS_DIR))
 import oci  # noqa: E402
 
 TRIPLE = "wasm64-submilli-linux-musl"
 BASE_OCI_PKGS = ["musl", "zlib", "bzip2", "xz", "sqlite", "ncurses", "openssl"]
-SDK_RELEASE_BASE = os.environ.get(
-    "WASMOS_SDK_RELEASE_URL",
-    "https://github.com/wasmos-pkgs/wheels/releases/download/sdk-v0.2.0",
-)
+
+
+def _load_fetch_toolchain():
+    spec = importlib.util.spec_from_file_location("fetch_toolchain", SCRIPTS_DIR / "fetch-toolchain.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def python_oci_pkg(py_ver: str) -> str:
@@ -39,6 +47,7 @@ def python_oci_pkg(py_ver: str) -> str:
 def render_sitecustomize(py_ver: str) -> str:
     py_nodot = py_ver.replace(".", "")
     return SITECUSTOMIZE_TEMPLATE.replace("__PY_VER__", py_ver).replace("__PY_NODOT__", py_nodot)
+
 
 STATIC_PIC_LIBS = [
     (
@@ -165,41 +174,6 @@ def curl_download(url: str, dst: pathlib.Path) -> None:
     run(["curl", "-fsSL", "--retry", "3", "-o", str(dst), url])
 
 
-def load_sdk_release_manifest(cache_dir: pathlib.Path) -> dict[str, str]:
-    manifest_file = cache_dir / "sdk-manifest.json"
-    if not manifest_file.is_file():
-        curl_download(f"{SDK_RELEASE_BASE}/sdk-manifest.json", manifest_file)
-    data = json.loads(manifest_file.read_text(encoding="utf-8"))
-    return dict(data.get("sha256", {}))
-
-
-def pull_or_release_extract(
-    org: str,
-    pkg: str,
-    dest: pathlib.Path,
-    release_filename: str,
-    cache_dir: pathlib.Path,
-) -> None:
-    try:
-        oci.pull_oci_archive(f"{org}/{pkg}", "latest", dest)
-        return
-    except (urllib.error.HTTPError, RuntimeError, subprocess.CalledProcessError) as exc:
-        print(f"[info] GHCR pull for {org}/{pkg}:latest unavailable ({exc}); fetching {release_filename} from {SDK_RELEASE_BASE}", flush=True)
-
-    digests = load_sdk_release_manifest(cache_dir)
-    archive = cache_dir / release_filename
-    if not archive.is_file():
-        curl_download(f"{SDK_RELEASE_BASE}/{release_filename}", archive)
-    expected = digests.get(release_filename)
-    if expected:
-        actual = sha256_file(archive)
-        if actual != expected:
-            raise RuntimeError(f"SHA-256 mismatch for {release_filename}: expected {expected}, got {actual}")
-    dest.mkdir(parents=True, exist_ok=True)
-    is_zstd = release_filename.endswith(".zst")
-    run(["tar", "--zstd" if is_zstd else "-z", "-xf", str(archive), "-C", str(dest)])
-
-
 def copy_merge(src: pathlib.Path, dst: pathlib.Path) -> None:
     if not src.exists():
         return
@@ -222,6 +196,40 @@ def patch_config_sub(src_root: pathlib.Path) -> None:
     for cfg_sub in src_root.rglob("config.sub"):
         cfg_sub.write_text('#!/bin/sh\necho "$1"\n', encoding="utf-8")
         cfg_sub.chmod(0o755)
+
+
+def pull_indexed_packages(
+    org: str,
+    abi_major: int,
+    pkg_names: list[str],
+    dest: pathlib.Path,
+) -> dict[str, str]:
+    """Pull `pkg_names` by immutable `@sha256:<manifest_digest>` from `index:v<abi_major>`."""
+    idx = oci.fetch_index(org, abi_major)
+    by_name = {str(p["name"]): p for p in idx.get("packages", [])}  # type: ignore[union-attr]
+    pulled: dict[str, str] = {}
+    for pkg in pkg_names:
+        entry = by_name.get(pkg)
+        if not entry:
+            raise SystemExit(f"Package '{pkg}' not found in {org}/index:v{abi_major}")
+        if int(entry.get("abi", 1)) != abi_major:
+            raise SystemExit(
+                f"ABI mismatch for '{pkg}': index entry has abi={entry.get('abi')!r}, expected {abi_major}"
+            )
+        md = str(entry.get("manifest_digest", ""))
+        ld = str(entry.get("layer_digest", ""))
+        if not md.startswith("sha256:"):
+            raise SystemExit(f"Package '{pkg}' in index:v{abi_major} is missing a pinned sha256 manifest_digest")
+        oci.pull_oci_archive(
+            f"{org}/{pkg}",
+            md,
+            dest,
+            expected_abi=abi_major,
+            expected_manifest_digest=md,
+            expected_layer_digest=ld or None,
+        )
+        pulled[pkg] = md
+    return pulled
 
 
 def build_static_pic_libs(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.Path) -> None:
@@ -272,133 +280,6 @@ def build_static_pic_libs(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir:
         run(["make", "install"], cwd=src, env=env)
         for la in (sysroot / "lib").glob("*.la"):
             la.unlink()
-
-
-def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.Path) -> None:
-    if (
-        (sysroot / "lib/libc++.a").is_file()
-        and (sysroot / "lib/libunwind.a").is_file()
-        and (sysroot / "include/c++/v1/vector").is_file()
-    ):
-        print("[cached] libc++, libc++abi & Unwind-wasm", flush=True)
-        return
-    llvm_dir = work_dir / "llvm-cxx"
-    if llvm_dir.exists():
-        shutil.rmtree(llvm_dir)
-    run(
-        [
-            "git",
-            "clone",
-            "--depth",
-            "1",
-            "--filter=blob:none",
-            "--sparse",
-            "--branch",
-            "llvmorg-21.1.8",
-            "https://github.com/llvm/llvm-project.git",
-            str(llvm_dir),
-        ]
-    )
-    run(
-        [
-            "git",
-            "sparse-checkout",
-            "set",
-            "cmake",
-            "llvm/cmake",
-            "llvm/utils/llvm-lit",
-            "third-party",
-            "libc",
-            "runtimes",
-            "libcxx",
-            "libcxxabi",
-            "libunwind",
-        ],
-        cwd=llvm_dir,
-    )
-    build_dir = work_dir / "build-libcxx"
-    if build_dir.exists():
-        shutil.rmtree(build_dir)
-    gen = "Ninja" if shutil.which("ninja") else "Unix Makefiles"
-    cc = str(tc_dir / f"bin/{TRIPLE}-clang")
-    cxx = str(tc_dir / f"bin/{TRIPLE}-clang++")
-    ar = str(tc_dir / f"bin/{TRIPLE}-ar")
-    ranlib = str(tc_dir / f"bin/{TRIPLE}-ranlib")
-    cxx_flags = "-O2 -fPIC -fwasm-exceptions -D_LIBCPP_HAS_MUSL_LIBC=1"
-    run(
-        [
-            "cmake",
-            "-G",
-            gen,
-            "-S",
-            str(llvm_dir / "runtimes"),
-            "-B",
-            str(build_dir),
-            "-DCMAKE_BUILD_TYPE=Release",
-            "-DLLVM_ENABLE_RUNTIMES=libcxx;libcxxabi",
-            "-DLLVM_INCLUDE_TESTS=OFF",
-            "-DCMAKE_SYSTEM_NAME=Linux",
-            f"-DCMAKE_C_COMPILER={cc}",
-            f"-DCMAKE_CXX_COMPILER={cxx}",
-            f"-DCMAKE_AR={ar}",
-            f"-DCMAKE_RANLIB={ranlib}",
-            "-DCMAKE_C_COMPILER_WORKS=ON",
-            "-DCMAKE_CXX_COMPILER_WORKS=ON",
-            f"-DCMAKE_C_FLAGS={cxx_flags}",
-            f"-DCMAKE_CXX_FLAGS={cxx_flags}",
-            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
-            f"-DCMAKE_INSTALL_PREFIX={sysroot}",
-            "-DLIBCXX_HAS_MUSL_LIBC=ON",
-            "-DLIBCXX_ENABLE_SHARED=OFF",
-            "-DLIBCXX_ENABLE_STATIC=ON",
-            "-DLIBCXX_ENABLE_FILESYSTEM=ON",
-            "-DLIBCXX_ENABLE_THREADS=ON",
-            "-DLIBCXX_ENABLE_EXCEPTIONS=ON",
-            "-DLIBCXX_CXX_ABI=libcxxabi",
-            "-DLIBCXX_INCLUDE_BENCHMARKS=OFF",
-            "-DLIBCXX_INCLUDE_TESTS=OFF",
-            "-DLIBCXXABI_ENABLE_SHARED=OFF",
-            "-DLIBCXXABI_ENABLE_STATIC=ON",
-            "-DLIBCXXABI_ENABLE_THREADS=ON",
-            "-DLIBCXXABI_ENABLE_EXCEPTIONS=ON",
-            "-DLIBCXXABI_USE_LLVM_UNWINDER=OFF",
-            "-DLIBCXXABI_INCLUDE_TESTS=OFF",
-        ]
-    )
-    run(["cmake", "--build", str(build_dir), "-j", str(os.cpu_count() or 4)])
-    run(["cmake", "--install", str(build_dir)])
-
-    # Compile LLVM's WebAssembly unwinder (`Unwind-wasm.c`) with `-fwasm-exceptions` and archive
-    # it directly into both `libc++abi.a` and `libunwind.a` so every C++ wheel resolves
-    # `_Unwind_RaiseException` / `_Unwind_DeleteException` via native Wasm EH (`__cpp_exception`).
-    unwind_obj = work_dir / "Unwind-wasm.o"
-    run(
-        [
-            cc,
-            "-O2",
-            "-fPIC",
-            "-fwasm-exceptions",
-            "-fexceptions",
-            "-fvisibility=hidden",
-            "-DNDEBUG",
-            "-D_LIBUNWIND_HIDE_SYMBOLS=1",
-            "-std=c23",
-            f"-I{llvm_dir / 'libunwind/include'}",
-            f"-I{llvm_dir / 'libunwind/src'}",
-            "-c",
-            str(llvm_dir / "libunwind/src/Unwind-wasm.c"),
-            "-o",
-            str(unwind_obj),
-        ]
-    )
-    run([ar, "rcs", str(sysroot / "lib/libc++abi.a"), str(unwind_obj)])
-    run([ranlib, str(sysroot / "lib/libc++abi.a")])
-    run([ar, "rcs", str(sysroot / "lib/libunwind.a"), str(unwind_obj)])
-    run([ranlib, str(sysroot / "lib/libunwind.a")])
-    unwind_obj.unlink(missing_ok=True)
-
-    shutil.rmtree(llvm_dir, ignore_errors=True)
-    shutil.rmtree(build_dir, ignore_errors=True)
 
 
 def install_sanitized_cc_wrappers(tc_dir: pathlib.Path) -> None:
@@ -486,27 +367,45 @@ def prepare_rust_pyo3(
     sysroot: pathlib.Path,
     py_ver: str,
 ) -> None:
+    """Derive a PIC `cdylib` target JSON directly from `<tc>/rustc/bin/rustc` (single target
+    source of truth, M0-04) and generate the PIC linker wrapper + `pyo3` config.
+    """
     py_nodot = py_ver.replace(".", "")
-    sys.path.insert(0, str(tc_dir / "rust"))
-    import patch_rust_src  # noqa: E402
+    rustc_bin = tc_dir / "rustc/bin/rustc"
+    if not rustc_bin.is_file():
+        raise SystemExit(f"Missing toolchain rustc at {rustc_bin}")
 
-    rust_sysroot, libc_dir = patch_rust_src.prepare_patched_sysroot(sdk_dir / "rust-sysroot")
-    libc_toml = libc_dir / "Cargo.toml"
-    txt = libc_toml.read_text(encoding="utf-8")
-    if 'version = "0.2.185"' in txt:
-        libc_toml.write_text(txt.replace('version = "0.2.185"', 'version = "0.2.195"', 1), encoding="utf-8")
-
-    pic_target_dir = sdk_dir / "pic-target"
-    pic_target_dir.mkdir(parents=True, exist_ok=True)
-    spec = json.loads((tc_dir / f"rust/{TRIPLE}.json").read_text(encoding="utf-8"))
+    env = os.environ.copy()
+    env["RUSTC_BOOTSTRAP"] = "1"
+    raw_spec = subprocess.check_output(
+        [
+            str(rustc_bin),
+            "-Z",
+            "unstable-options",
+            "--print",
+            "target-spec-json",
+            "--target",
+            TRIPLE,
+        ],
+        env=env,
+        text=True,
+    )
+    spec = json.loads(raw_spec)
+    spec.pop("is-builtin", None)
     spec["relocation-model"] = "pic"
     spec["position-independent-executables"] = True
     spec["dynamic-linking"] = True
     spec["has-rpath"] = True
     spec["crt-static-default"] = False
     spec["crt-static-respected"] = True
+    spec["crt-static-allows-dylibs"] = True
     spec["dll-prefix"] = "lib"
     spec["dll-suffix"] = ".so"
+    if spec.get("tls-model") == "local-exec":
+        spec["tls-model"] = "local-dynamic"
+
+    pic_target_dir = sdk_dir / "pic-target"
+    pic_target_dir.mkdir(parents=True, exist_ok=True)
     (pic_target_dir / f"{TRIPLE}.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
 
     linker_py = sdk_dir / "wasm64_rust_pic_linker.py"
@@ -551,29 +450,19 @@ sys.exit(subprocess.call(cmd))
         encoding="utf-8",
     )
 
-    env = os.environ.copy()
-    env["RUSTC_BOOTSTRAP"] = "1"
-    run(
-        [
-            "cargo",
-            "update",
-            "-p",
-            "libc",
-            "--manifest-path",
-            str(rust_sysroot / "lib/rustlib/src/rust/library/Cargo.toml"),
-            "--config",
-            f'patch.crates-io.libc.path="{libc_dir}"',
-        ],
-        env=env,
-    )
-
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk-dir", type=pathlib.Path, default=pathlib.Path("/tmp/wasmos-sdk"))
+    parser.add_argument("--manifest", type=pathlib.Path, default=REPO_ROOT / "toolchain.toml")
     parser.add_argument("--org", default=os.environ.get("WASMOS_OCI_ORG", "wasmos-pkgs"))
     parser.add_argument("--python-version", default=os.environ.get("WASMOS_PYTHON_VERSION", "3.13"))
     args = parser.parse_args()
+
+    fetch_tc = _load_fetch_toolchain()
+    manifest_path = args.manifest.resolve()
+    abi_major = int(fetch_tc.get_abi_major(manifest_path))
+    tc_digest = str(fetch_tc.get_toolchain_digest(manifest_path))
 
     py_ver = args.python_version.strip()
     py_nodot = py_ver.replace(".", "")
@@ -585,16 +474,35 @@ def main() -> None:
     tc_dir = sdk_dir / "toolchain"
     rootfs_dir = sdk_dir / "rootfs"
     cache_dir = sdk_dir / "src-cache"
+    tc_cache = sdk_dir / "tc-cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
+    tc_cache.mkdir(parents=True, exist_ok=True)
 
-    # Preserve any cached static libs if actions/cache restored `<sdk>/cached-sysroot`
+    # Preserve any cached static PIC libs if actions/cache restored `<sdk>/cached-sysroot`
     cached_sr = sdk_dir / "cached-sysroot"
 
     if not (tc_dir / f"bin/{TRIPLE}-clang").is_file():
-        pull_or_release_extract(args.org, "toolchain", tc_dir, "toolchain-linux-amd64.tar.zst", cache_dir)
+        run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "fetch-toolchain.py"),
+                "--manifest",
+                str(manifest_path),
+                "--dest",
+                str(tc_dir),
+                "--cache-dir",
+                str(tc_cache),
+            ]
+        )
     install_sanitized_cc_wrappers(tc_dir)
 
     sysroot = tc_dir / "sysroot"
+    # `wasmos-pkgs/toolchain` libcxx archives `Unwind-wasm.o` into `libc++abi.a`.
+    # Provide `libunwind.a -> libc++abi.a` symlink for builds that explicitly pass `-lunwind`.
+    libunwind_a = sysroot / "lib/libunwind.a"
+    if (sysroot / "lib/libc++abi.a").is_file() and not (libunwind_a.exists() or libunwind_a.is_symlink()):
+        os.symlink("libc++abi.a", libunwind_a)
+
     sdk_sysroot_link = sdk_dir / "sysroot"
     if not sdk_sysroot_link.exists() and not sdk_sysroot_link.is_symlink():
         sdk_sysroot_link.symlink_to("toolchain/sysroot")
@@ -604,8 +512,7 @@ def main() -> None:
 
     if not (sysroot / f"include/python{py_ver}/Python.h").is_file():
         rootfs_dir.mkdir(parents=True, exist_ok=True)
-        for pkg in oci_pkgs:
-            pull_or_release_extract(args.org, pkg, rootfs_dir, f"{pkg}.tar.gz", cache_dir)
+        pull_indexed_packages(args.org, abi_major, oci_pkgs, rootfs_dir)
         copy_merge(rootfs_dir / "lib", sysroot / "lib")
         copy_merge(rootfs_dir / "usr", sysroot)
         libc_sym = sysroot / "lib/libc.so"
@@ -618,11 +525,9 @@ def main() -> None:
                 py_exe.unlink()
 
     build_static_pic_libs(tc_dir, sysroot, cache_dir)
-    build_libcxx(tc_dir, sysroot, cache_dir)
-
     fix_pkgconfig_prefixes(sysroot)
 
-    # Save built static libraries + C++ headers into `cached-sysroot` for GitHub Actions cache
+    # Save built static PIC libraries into `cached-sysroot` for GitHub Actions cache
     cached_sr.mkdir(parents=True, exist_ok=True)
     for rel in (
         "lib/libyaml.a",
@@ -632,9 +537,6 @@ def main() -> None:
         "lib/libxml2.a",
         "lib/libxslt.a",
         "lib/libexslt.a",
-        "lib/libc++.a",
-        "lib/libc++abi.a",
-        "lib/libunwind.a",
     ):
         src_f = sysroot / rel
         if src_f.exists() or src_f.is_symlink():
@@ -646,7 +548,7 @@ def main() -> None:
                 os.symlink(os.readlink(src_f), dst_f)
             else:
                 shutil.copy2(src_f, dst_f)
-    for dir_rel in ("include/c++", "include/libxml2", "include/libxslt", "include/libexslt", "include/libpng16", "lib/pkgconfig", "bin"):
+    for dir_rel in ("include/libxml2", "include/libxslt", "include/libexslt", "include/libpng16", "lib/pkgconfig", "bin"):
         if (sysroot / dir_rel).is_dir():
             copy_merge(sysroot / dir_rel, cached_sr / dir_rel)
     for hdr in ("yaml.h", "jpeglib.h", "jconfig.h", "jmorecfg.h", "jerror.h", "png.h", "pngconf.h", "pnglibconf.h"):
@@ -660,6 +562,8 @@ def main() -> None:
     cross_py.mkdir(parents=True, exist_ok=True)
     (cross_py / "sitecustomize.py").write_text(render_sitecustomize(py_ver), encoding="utf-8")
     (sdk_dir / "sdk-python-version.txt").write_text(py_ver + "\n", encoding="utf-8")
+    (sdk_dir / "sdk-abi-major.txt").write_text(f"{abi_major}\n", encoding="utf-8")
+    (sdk_dir / "sdk-toolchain-digest.txt").write_text(f"{tc_digest}\n", encoding="utf-8")
 
     orig_sysconfig_files = sorted((sysroot / f"lib/python{py_ver}").glob("_sysconfigdata*.py"))
     ns: dict[str, object] = {}
@@ -708,7 +612,8 @@ def main() -> None:
 
     shutil.rmtree(rootfs_dir, ignore_errors=True)
     shutil.rmtree(cache_dir, ignore_errors=True)
-    print(f"Prepared WasmOS Wheel SDK (Python {py_ver}) at {sdk_dir}", flush=True)
+    shutil.rmtree(tc_cache, ignore_errors=True)
+    print(f"Prepared WasmOS Wheel SDK (Python {py_ver}, ABI v{abi_major}, {tc_digest[:19]}...) at {sdk_dir}", flush=True)
 
 
 if __name__ == "__main__":

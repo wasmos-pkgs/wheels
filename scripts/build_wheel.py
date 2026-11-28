@@ -17,19 +17,23 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
 import urllib.request
 import zipfile
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import toml_loader as tomllib  # noqa: E402
+
 TRIPLE = "wasm64-submilli-linux-musl"
+ABI_MAJOR = 1
 PY_VERSION = "3.13"
 PY_NODOT = "313"
 EXT_SUFFIX = ".cpython-313-wasm64-linux-musl.so"
 WHEEL_TAG = "cp313-cp313-linux_wasm64"
 
 
-def configure_python_version(py_ver: str) -> None:
-    global PY_VERSION, PY_NODOT, EXT_SUFFIX, WHEEL_TAG
+def configure_python_version(py_ver: str, abi_major: int = 1) -> None:
+    global ABI_MAJOR, PY_VERSION, PY_NODOT, EXT_SUFFIX, WHEEL_TAG
+    ABI_MAJOR = abi_major
     PY_VERSION = py_ver.strip()
     PY_NODOT = PY_VERSION.replace(".", "")
     EXT_SUFFIX = f".cpython-{PY_NODOT}-wasm64-linux-musl.so"
@@ -410,7 +414,30 @@ def validate_no_unresolved_unwind_imports(raw: bytes, so_name: str) -> None:
         raise RuntimeError(f"{so_name} contains unresolved unwind imports: {bad_imports}")
 
 
-def strip_and_validate_wasm_so(so_path: pathlib.Path, strip_bin: pathlib.Path) -> None:
+def parse_submilli_target_abi_major(raw: bytes) -> int | None:
+    if len(raw) < 8 or not raw.startswith(b"\0asm\x01\0\0\0"):
+        return None
+    idx = 8
+    while idx < len(raw):
+        sec_id = raw[idx]
+        idx += 1
+        sec_len, idx = _read_uleb128(raw, idx)
+        sec_end = idx + sec_len
+        if sec_id == 0:
+            name, p = _read_wasm_str(raw, idx)
+            if name == "submilli.target":
+                payload = raw[p:sec_end]
+                if len(payload) >= 6 and payload[:4] == b"smli":
+                    return int.from_bytes(payload[4:6], "little")
+        idx = sec_end
+    return None
+
+
+def strip_and_validate_wasm_so(
+    so_path: pathlib.Path,
+    strip_bin: pathlib.Path,
+    expected_abi: int | None = None,
+) -> None:
     subprocess.run(
         [
             str(strip_bin),
@@ -428,6 +455,12 @@ def strip_and_validate_wasm_so(so_path: pathlib.Path, strip_bin: pathlib.Path) -
         raise RuntimeError(f"{so_path.name} is NOT a WebAssembly binary (magic={raw[:4]!r})")
     if b"dylink.0" not in raw or b"submilli.target" not in raw:
         raise RuntimeError(f"{so_path.name} is missing required dylink.0 or submilli.target section")
+    want_abi = ABI_MAJOR if expected_abi is None else expected_abi
+    got_abi = parse_submilli_target_abi_major(raw)
+    if got_abi != want_abi:
+        raise RuntimeError(
+            f"{so_path.name} submilli.target ABI major mismatch: expected v{want_abi}, got {got_abi!r}"
+        )
     validate_no_unresolved_unwind_imports(raw, so_path.name)
 
 
@@ -690,6 +723,35 @@ def cargo_has_extension_module_feature(manifest_path: pathlib.Path) -> bool:
     return "extension-module" in (doc.get("features") or {})
 
 
+def prepare_libc_override(base_libc: pathlib.Path, lock_file: pathlib.Path | None) -> pathlib.Path:
+    if lock_file is None or not lock_file.is_file():
+        return base_libc
+    text = lock_file.read_text(encoding="utf-8", errors="ignore")
+    m = re.search(r'\[\[package\]\]\s*\nname\s*=\s*"libc"\s*\nversion\s*=\s*"(0\.2\.\d+)"', text)
+    if not m:
+        return base_libc
+    locked_ver = m.group(1)
+    toml_path = base_libc / "Cargo.toml"
+    base_m = re.search(r'^version\s*=\s*"([^"]+)"', toml_path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    if base_m and base_m.group(1) == locked_ver:
+        return base_libc
+    override_dir = base_libc.parent / "libc-overrides" / f"libc-{locked_ver}"
+    if override_dir.is_dir():
+        return override_dir
+    override_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = override_dir.with_name(f".libc-{locked_ver}.tmp")
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir)
+    shutil.copytree(base_libc, tmp_dir)
+    t_toml = tmp_dir / "Cargo.toml"
+    t_toml.write_text(
+        re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{locked_ver}"', t_toml.read_text(encoding="utf-8"), count=1, flags=re.MULTILINE),
+        encoding="utf-8",
+    )
+    tmp_dir.replace(override_dir)
+    return override_dir
+
+
 def build_pyo3_wheel(
     entry: dict,
     sdk_dir: pathlib.Path,
@@ -698,17 +760,14 @@ def build_pyo3_wheel(
     tc_dir = sdk_dir / "toolchain"
     sysroot = sdk_dir / "sysroot"
     strip_bin = tc_dir / f"bin/{TRIPLE}-strip"
-    rust_sysroot = sdk_dir / "rust-sysroot"
-    if not (rust_sysroot / "bin/rustc").exists():
-        sys.path.insert(0, str(tc_dir / "rust"))
-        import patch_rust_src  # noqa: E402
-        rust_sysroot, _ = patch_rust_src.prepare_patched_sysroot(rust_sysroot)
-    libc_dirs = sorted((rust_sysroot / "lib/rustlib/src/rust/library/vendor").glob("libc-*"))
-    libc_dir = libc_dirs[0]
-    libc_toml = libc_dir / "Cargo.toml"
-    txt = libc_toml.read_text(encoding="utf-8")
-    if 'version = "0.2.185"' in txt:
-        libc_toml.write_text(txt.replace('version = "0.2.185"', 'version = "0.2.195"', 1), encoding="utf-8")
+    rustc_prefix = tc_dir / "rustc"
+    rustc_bin = rustc_prefix / "bin/rustc"
+    cargo_bin = rustc_prefix / "bin/cargo"
+    base_libc = rustc_prefix / "share/wasmos/libc"
+    rust_src_lib = rustc_prefix / "lib/rustlib/src/rust/library"
+    for req in (rustc_bin, cargo_bin, base_libc / "Cargo.toml", rust_src_lib / "Cargo.toml"):
+        if not req.is_file():
+            raise RuntimeError(f"Incomplete toolchain rustc at {rustc_prefix} (missing {req})")
     pic_target_json = sdk_dir / f"pic-target/{TRIPLE}.json"
     linker_sh = sdk_dir / "wasm64-rust-pic-linker.sh"
     pyo3_cfg = sdk_dir / f"pyo3-wasm64-cp{PY_NODOT}.txt"
@@ -779,9 +838,10 @@ def build_pyo3_wheel(
                 features.append("pyo3/extension-module")
 
         env = os.environ.copy()
-        env["PATH"] = f"{tc_dir / 'bin'}:{env.get('PATH', '')}"
+        env["PATH"] = f"{tc_dir / 'bin'}:{rustc_prefix / 'bin'}:{env.get('PATH', '')}"
+        env["RUSTC"] = str(rustc_bin)
         env["RUSTC_BOOTSTRAP"] = "1"
-        env["__CARGO_TESTS_ONLY_SRC_ROOT"] = str(rust_sysroot / "lib/rustlib/src/rust/library")
+        env["__CARGO_TESTS_ONLY_SRC_ROOT"] = str(rust_src_lib)
         env["PYO3_CONFIG_FILE"] = str(pyo3_cfg)
         env["PYO3_NO_PYTHON"] = "1"
         env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
@@ -797,21 +857,22 @@ def build_pyo3_wheel(
         env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"] = "8"
         env["CARGO_TARGET_WASM64_SUBMILLI_LINUX_MUSL_LINKER"] = str(linker_sh)
         env["CARGO_TARGET_WASM64_SUBMILLI_LINUX_MUSL_RUSTFLAGS"] = (
-            f"--sysroot={rust_sysroot} -C relocation-model=pic --cfg rustix_use_libc"
+            f"--sysroot={rustc_prefix} -C relocation-model=pic --cfg rustix_use_libc"
         )
 
-        patch_args = ["--config", f'patch.crates-io.libc.path="{libc_dir}"']
         lock_file = find_workspace_cargo_lock(manifest_path, src_dir)
+        libc_dir = prepare_libc_override(base_libc, lock_file)
+        patch_args = ["--config", f'patch.crates-io.libc.path="{libc_dir}"']
         if lock_file is None or 'name = "libc"' in lock_file.read_text(encoding="utf-8", errors="ignore"):
             subprocess.run(
-                ["cargo", "update", "-p", "libc", "--manifest-path", str(manifest_path), *patch_args],
+                [str(cargo_bin), "update", "-p", "libc", "--manifest-path", str(manifest_path), *patch_args],
                 env=env,
                 check=False,
             )
 
         target_dir = sdk_dir / "rust-target-cache"
         cmd = [
-            "cargo",
+            str(cargo_bin),
             "build",
             "--release",
             "--manifest-path",
@@ -937,6 +998,7 @@ def main() -> None:
     parser.add_argument("--sdk-dir", type=pathlib.Path, default=pathlib.Path("/tmp/wasmos-sdk"))
     parser.add_argument("--dist-dir", type=pathlib.Path, default=pathlib.Path("dist"))
     parser.add_argument("--python-version", default="", help="Target Python minor version (e.g. 3.12, 3.13, 3.14)")
+    parser.add_argument("--abi", type=int, default=None, help="Expected WasmOS ABI major version")
     parser.add_argument("--continue-on-error", action="store_true")
     args = parser.parse_args()
 
@@ -945,8 +1007,12 @@ def main() -> None:
     if not py_ver:
         ver_file = sdk_resolved / "sdk-python-version.txt"
         py_ver = ver_file.read_text(encoding="utf-8").strip() if ver_file.is_file() else "3.13"
-    configure_python_version(py_ver)
-    print(f"Target Python: {PY_VERSION} (wheel tag={WHEEL_TAG}, ext_suffix={EXT_SUFFIX})", flush=True)
+    abi_major = args.abi
+    if abi_major is None:
+        abi_file = sdk_resolved / "sdk-abi-major.txt"
+        abi_major = int(abi_file.read_text(encoding="utf-8").strip()) if abi_file.is_file() else 1
+    configure_python_version(py_ver, abi_major)
+    print(f"Target Python: {PY_VERSION} (ABI v{ABI_MAJOR}, wheel tag={WHEEL_TAG}, ext_suffix={EXT_SUFFIX})", flush=True)
 
     doc = tomllib.loads(args.manifest.read_text(encoding="utf-8"))
     by_name = {w["name"]: w for w in doc.get("wheel", [])}
