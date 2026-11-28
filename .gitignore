@@ -1,0 +1,7 @@
+dist/
+site/
+all-wheels/
+prev-meta/
+__pycache__/
+*.pyc
+.DS_Store

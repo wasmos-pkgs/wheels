@@ -1,0 +1,227 @@
+name: Build & Publish linux_wasm64 Wheels
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Comma-separated wheel names from wheels.toml or 'all'"
+        type: string
+        default: "all"
+      publish:
+        description: "Upload wheels to GitHub Release wheels-v1 and deploy PEP 503 index to GitHub Pages"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  packages: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: wheels-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WASMOS_OCI_ORG: wasmos-pkgs
+  RELEASE_TAG: wheels-v1
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      batches: ${{ steps.plan.outputs.batches }}
+      should_publish: ${{ steps.plan.outputs.should_publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - id: plan
+        run: |
+          PKGS="${{ inputs.packages || 'all' }}"
+          BATCHES=$(python3 scripts/plan_matrix.py --packages "$PKGS" --batch-size 5)
+          echo "batches=$BATCHES" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.publish }}" == "true" ]]; then
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  prepare-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential zstd curl git pkg-config xz-utils file
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-src
+
+      - name: Cache static PIC sysroot libraries
+        uses: actions/cache@v4
+        with:
+          path: /tmp/wasmos-sdk/sysroot
+          key: wasmos-wheels-sysroot-v1-${{ hashFiles('scripts/prepare_sdk.py') }}
+
+      - name: Prepare WasmOS Wheel SDK
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          python3 scripts/prepare_sdk.py --sdk-dir /tmp/wasmos-sdk
+          tar --zstd -cf /tmp/wasmos-sdk.tar.zst -C /tmp/wasmos-sdk \
+            toolchain sysroot rust-sysroot pic-target cross-python \
+            wasm64_rust_pic_linker.py wasm64-rust-pic-linker.sh pyo3-wasm64-cp313.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasmos-wheel-sdk
+          path: /tmp/wasmos-sdk.tar.zst
+          retention-days: 1
+
+  build-wheels:
+    needs: [plan, prepare-sdk]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        batch: ${{ fromJson(needs.plan.outputs.batches) }}
+    name: Build ${{ matrix.batch.label }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host tools & Python PEP 517 build backends
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential zstd curl git pkg-config xz-utils ninja-build cmake
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install PEP 517 build tools on host Python 3.13
+        run: |
+          python3 -m pip install --upgrade \
+            pip wheel "setuptools>=75" "cython>=3.0.12" pybind11 cppy \
+            meson-python scikit-build-core pkgconfig expandvars calver \
+            hatchling hatch-vcs hatch-fancy-pypi-readme flit-core \
+            poetry-core editables pathspec packaging tomli versioneer
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-src
+
+      - name: Download prepared WasmOS Wheel SDK
+        uses: actions/download-artifact@v4
+        with:
+          name: wasmos-wheel-sdk
+          path: /tmp
+
+      - name: Extract SDK & build wheel batch
+        run: |
+          mkdir -p /tmp/wasmos-sdk
+          tar --zstd -xf /tmp/wasmos-sdk.tar.zst -C /tmp/wasmos-sdk
+          python3 scripts/build_wheel.py "${{ matrix.batch.packages }}" \
+            --sdk-dir /tmp/wasmos-sdk \
+            --dist-dir dist \
+            --continue-on-error
+
+      - name: Upload built wheels (even if one package in batch needs follow-up)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ strategy.job-index }}
+          path: |
+            dist/*.whl
+            dist/report-*.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+  publish:
+    needs: [plan, build-wheels]
+    if: always() && needs.plan.outputs.should_publish == 'true' && (needs.build-wheels.result == 'success' || needs.build-wheels.result == 'failure')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Download all built wheels from matrix jobs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          path: all-wheels
+          merge-multiple: true
+
+      - name: Summarize built wheels & upload to GitHub Release ${{ env.RELEASE_TAG }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p all-wheels
+          ls -lh all-wheels/*.whl || true
+          WHEEL_COUNT=$(ls -1 all-wheels/*.whl 2>/dev/null | wc -l | tr -d ' ')
+          echo "Collected $WHEEL_COUNT wheel(s)"
+          if [[ "$WHEEL_COUNT" -eq 0 ]]; then
+            echo "No wheels built; skipping publish"
+            exit 1
+          fi
+
+          if ! gh release view "${{ env.RELEASE_TAG }}" >/dev/null 2>&1; then
+            gh release create "${{ env.RELEASE_TAG }}" \
+              --title "WasmOS linux_wasm64 Python Wheels" \
+              --notes "Prebuilt cp313 linux_wasm64 wheels for WasmOS (wasm64-submilli-linux-musl)."
+          fi
+
+          # Fetch previous wheels.json if published on Release so partial rebuilds merge cleanly
+          gh release download "${{ env.RELEASE_TAG }}" -p "wheels.json" -D prev-meta --clobber 2>/dev/null || true
+
+          gh release upload "${{ env.RELEASE_TAG }}" all-wheels/*.whl --clobber
+
+          EXTRA_ARG=""
+          if [[ -f prev-meta/wheels.json ]]; then
+            EXTRA_ARG="--existing-manifest prev-meta/wheels.json"
+          fi
+          python3 scripts/build_index.py \
+            --wheels-dir all-wheels \
+            $EXTRA_ARG \
+            --out-dir site \
+            --release-base-url "https://github.com/${{ github.repository }}/releases/download/${{ env.RELEASE_TAG }}"
+
+          gh release upload "${{ env.RELEASE_TAG }}" site/wheels.json --clobber
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

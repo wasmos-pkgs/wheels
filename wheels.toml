@@ -1,0 +1,311 @@
+# Declarative catalog of 50 native `linux_wasm64` wheels built for WasmOS (`wasm64-submilli-linux-musl`).
+#
+# Drivers:
+#   - "setuptools"           : Cross-compiles C / C++ / Cython PEP 517 & setup.py sdists with CPython 3.13 + wasm64 clang
+#   - "pyo3"                 : Cross-compiles Rust PyO3 / pyo3-ffi cdylibs (`-C relocation-model=pic` + `-Z build-std`)
+#   - "openssl-cryptography" : Builds OpenSSL 3.4 (`libcrypto.so.3`)-backed `cryptography` wheel
+
+[[wheel]]
+name = "markupsafe"
+pypi = "MarkupSafe"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "pyyaml"
+pypi = "PyYAML"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "ruamel-yaml-clib"
+pypi = "ruamel.yaml.clib"
+version = "latest"
+driver = "setuptools"
+cflags = "-Wno-incompatible-pointer-types -Wno-int-conversion"
+
+[[wheel]]
+name = "psutil"
+pypi = "psutil"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "ujson"
+pypi = "ujson"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "simplejson"
+pypi = "simplejson"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "msgpack"
+pypi = "msgpack"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "cbor2"
+pypi = "cbor2"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "regex"
+pypi = "regex"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "multidict"
+pypi = "multidict"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "yarl"
+pypi = "yarl"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "frozenlist"
+pypi = "frozenlist"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "propcache"
+pypi = "propcache"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "aiohttp"
+pypi = "aiohttp"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "httptools"
+pypi = "httptools"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "websockets"
+pypi = "websockets"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "sqlalchemy"
+pypi = "SQLAlchemy"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "asyncpg"
+pypi = "asyncpg"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "peewee"
+pypi = "peewee"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "zstandard"
+pypi = "zstandard"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "lz4"
+pypi = "lz4"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "brotli"
+pypi = "Brotli"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "zopfli"
+pypi = "zopfli"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "xxhash"
+pypi = "xxhash"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "mmh3"
+pypi = "mmh3"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "crc32c"
+pypi = "crc32c"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "bitarray"
+pypi = "bitarray"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "lru-dict"
+pypi = "lru-dict"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "wrapt"
+pypi = "wrapt"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "lazy-object-proxy"
+pypi = "lazy-object-proxy"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "ciso8601"
+pypi = "ciso8601"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "time-machine"
+pypi = "time-machine"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "pycryptodome"
+pypi = "pycryptodome"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "pycryptodomex"
+pypi = "pycryptodomex"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "editdistance"
+pypi = "editdistance"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "kiwisolver"
+pypi = "kiwisolver"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "pillow"
+pypi = "pillow"
+version = "latest"
+driver = "setuptools"
+setup_env = { ZLIB_ROOT = "/tmp/wasmos-sdk/sysroot", JPEG_ROOT = "/tmp/wasmos-sdk/sysroot", MAX_CONCURRENCY = "4" }
+
+[[wheel]]
+name = "lxml"
+pypi = "lxml"
+version = "latest"
+driver = "setuptools"
+cflags = "-I/tmp/wasmos-sdk/sysroot/include/libxml2"
+ldflags = "-lxml2 -lxslt -lexslt -lz -lm"
+setup_env = { STATIC_DEPS = "false", WITH_CYTHON = "true", XML2_CONFIG = "/tmp/wasmos-sdk/sysroot/bin/xml2-config", XSLT_CONFIG = "/tmp/wasmos-sdk/sysroot/bin/xslt-config" }
+
+[[wheel]]
+name = "pydantic-core"
+pypi = "pydantic_core"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "jiter"
+pypi = "jiter"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "rpds-py"
+pypi = "rpds-py"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "orjson"
+pypi = "orjson"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "tiktoken"
+pypi = "tiktoken"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "watchfiles"
+pypi = "watchfiles"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "safetensors"
+pypi = "safetensors"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "jellyfish"
+pypi = "jellyfish"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "nh3"
+pypi = "nh3"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "rtoml"
+pypi = "rtoml"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "fastuuid"
+pypi = "fastuuid"
+version = "latest"
+driver = "pyo3"
+
+[[wheel]]
+name = "cryptography"
+pypi = "cryptography"
+version = "latest"
+driver = "openssl-cryptography"
