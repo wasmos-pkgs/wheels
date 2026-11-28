@@ -140,6 +140,7 @@ name = "zopfli"
 pypi = "zopfli"
 version = "latest"
 driver = "setuptools"
+cflags = "-fno-exceptions -isystem/tmp/wasmos-sdk/sysroot/include/c++/v1"
 
 [[wheel]]
 name = "xxhash"
@@ -212,6 +213,7 @@ name = "editdistance"
 pypi = "editdistance"
 version = "latest"
 driver = "setuptools"
+cflags = "-fno-exceptions -isystem/tmp/wasmos-sdk/sysroot/include/c++/v1"
 
 [[wheel]]
 name = "pillow"
