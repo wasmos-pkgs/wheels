@@ -31,13 +31,6 @@ version = "latest"
 driver = "setuptools"
 
 [[wheel]]
-name = "ujson"
-pypi = "ujson"
-version = "latest"
-driver = "setuptools"
-cflags = "-DDOUBLE_CONVERSION_CORRECT_DOUBLE_OPERATIONS=1"
-
-[[wheel]]
 name = "simplejson"
 pypi = "simplejson"
 version = "latest"
