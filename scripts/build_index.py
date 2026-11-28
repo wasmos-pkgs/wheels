@@ -137,11 +137,18 @@ def main() -> None:
 
     # 3. Machine-readable `wheels.json` + human landing page `index.html`
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    py_tags = sorted(
+        {
+            m.group(1)
+            for fn in by_filename
+            if (m := re.search(r"-(cp\d+)-", fn))
+        }
+    )
     manifest = {
         "schema": 1,
         "platform": "linux_wasm64",
         "triple": "wasm64-submilli-linux-musl",
-        "python": "cp313",
+        "python": py_tags or ["cp313"],
         "generated_at": now,
         "package_count": len(grouped),
         "wheel_count": len(by_filename),
@@ -149,12 +156,16 @@ def main() -> None:
     }
     (out_dir / "wheels.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
+    def _render_wheels_cell(items: list[dict[str, str]]) -> str:
+        return "<br/>".join(f"<code>{html.escape(item['filename'])}</code>" for item in items)
+
     rows_html = "\n".join(
         f"      <tr><td><a href=\"simple/{html.escape(k)}/\">{html.escape(k)}</a></td>"
         f"<td>{html.escape(v[-1]['version'])}</td>"
-        f"<td><code>{html.escape(v[-1]['filename'])}</code></td></tr>"
+        f"<td>{_render_wheels_cell(v)}</td></tr>"
         for k, v in sorted(grouped.items())
     )
+    py_summary = ", ".join(py_tags) if py_tags else "cp313"
     (out_dir / "index.html").write_text(
         f"""<!DOCTYPE html>
 <html>
@@ -165,16 +176,16 @@ def main() -> None:
     body {{ font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }}
     pre {{ background: #f4f4f5; padding: 1rem; border-radius: 6px; overflow-x: auto; }}
     table {{ width: 100%; border-collapse: collapse; margin-top: 1rem; }}
-    th, td {{ text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid #e4e4e7; }}
+    th, td {{ text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid #e4e4e7; vertical-align: top; }}
   </style>
 </head>
 <body>
   <h1>WasmOS Python Wheel Index (<code>linux_wasm64</code>)</h1>
-  <p>Prebuilt native C, C++, Cython, and Rust (<code>PyO3</code>) wheels for <code>wasm64-submilli-linux-musl</code> (CPython 3.13). Total packages: <strong>{len(grouped)}</strong> ({len(by_filename)} wheels).</p>
+  <p>Prebuilt native C, C++, Cython, and Rust (<code>PyO3</code>) wheels for <code>wasm64-submilli-linux-musl</code> ({html.escape(py_summary)}). Total packages: <strong>{len(grouped)}</strong> ({len(by_filename)} wheels).</p>
   <pre>pip install --extra-index-url https://wasmos-pkgs.github.io/wheels/simple/ --prefer-binary &lt;package&gt;</pre>
   <p><a href="simple/">PEP 503 Simple Index</a> · <a href="wheels.json">wheels.json</a> · <a href="https://github.com/wasmos-pkgs/wheels">GitHub Repository</a></p>
   <table>
-    <thead><tr><th>Package</th><th>Latest Version</th><th>Wheel</th></tr></thead>
+    <thead><tr><th>Package</th><th>Latest Version</th><th>Wheels</th></tr></thead>
     <tbody>
 {rows_html}
     </tbody>

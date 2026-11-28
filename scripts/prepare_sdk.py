@@ -25,11 +25,20 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import oci  # noqa: E402
 
 TRIPLE = "wasm64-submilli-linux-musl"
-OCI_PKGS = ["musl", "zlib", "bzip2", "xz", "sqlite", "ncurses", "openssl", "python"]
+BASE_OCI_PKGS = ["musl", "zlib", "bzip2", "xz", "sqlite", "ncurses", "openssl"]
 SDK_RELEASE_BASE = os.environ.get(
     "WASMOS_SDK_RELEASE_URL",
     "https://github.com/wasmos-pkgs/wheels/releases/download/sdk-v0.2.0",
 )
+
+
+def python_oci_pkg(py_ver: str) -> str:
+    return "python" if py_ver == "3.13" else f"python{py_ver}"
+
+
+def render_sitecustomize(py_ver: str) -> str:
+    py_nodot = py_ver.replace(".", "")
+    return SITECUSTOMIZE_TEMPLATE.replace("__PY_VER__", py_ver).replace("__PY_NODOT__", py_nodot)
 
 STATIC_PIC_LIBS = [
     (
@@ -64,7 +73,7 @@ STATIC_PIC_LIBS = [
     ),
 ]
 
-SITECUSTOMIZE_PY = '''"""Cross-compilation hooks for host CPython 3.13 when `WASMOS_CROSS_WHEEL=1`."""
+SITECUSTOMIZE_TEMPLATE = '''"""Cross-compilation hooks for host CPython __PY_VER__ when `WASMOS_CROSS_WHEEL=1`."""
 import os
 
 if os.environ.get("WASMOS_CROSS_WHEEL") == "1":
@@ -81,7 +90,7 @@ if os.environ.get("WASMOS_CROSS_WHEEL") == "1":
     _cxx = f"{_tc}/bin/wasm64-submilli-linux-musl-clang++"
     _ar = f"{_tc}/bin/wasm64-submilli-linux-musl-ar"
     _ranlib = f"{_tc}/bin/wasm64-submilli-linux-musl-ranlib"
-    _cflags = f"-O2 -fPIC -I{_sr}/include/python3.13 -I{_sr}/include {_extra_cflags}".strip()
+    _cflags = f"-O2 -fPIC -I{_sr}/include/python__PY_VER__ -I{_sr}/include {_extra_cflags}".strip()
     _ldflags = f"-L{_sr}/lib {_extra_ldflags}".strip()
     _ldshared = f"{_cc} -shared {_ldflags}".strip()
     _ldcxxshared = f"{_cxx} -shared {_ldflags}".strip()
@@ -104,16 +113,16 @@ if os.environ.get("WASMOS_CROSS_WHEEL") == "1":
         "RANLIB": _ranlib,
         "CCSHARED": "-fPIC",
         "CFLAGS": _cflags,
-        "CPPFLAGS": f"-I{_sr}/include/python3.13 -I{_sr}/include {_extra_cflags}".strip(),
+        "CPPFLAGS": f"-I{_sr}/include/python__PY_VER__ -I{_sr}/include {_extra_cflags}".strip(),
         "LDFLAGS": _ldflags,
         "LDSHARED": _ldshared,
         "BLDSHARED": _ldshared,
         "LDCXXSHARED": _ldcxxshared,
-        "EXT_SUFFIX": ".cpython-313-wasm64-linux-musl.so",
-        "SOABI": "cpython-313-wasm64-linux-musl",
+        "EXT_SUFFIX": ".cpython-__PY_NODOT__-wasm64-linux-musl.so",
+        "SOABI": "cpython-__PY_NODOT__-wasm64-linux-musl",
         "SHLIB_SUFFIX": ".so",
-        "INCLUDEPY": f"{_sr}/include/python3.13",
-        "CONFINCLUDEPY": f"{_sr}/include/python3.13",
+        "INCLUDEPY": f"{_sr}/include/python__PY_VER__",
+        "CONFINCLUDEPY": f"{_sr}/include/python__PY_VER__",
         "INCLUDEDIR": f"{_sr}/include",
         "LIBDIR": f"{_sr}/lib",
         "MULTIARCH": "wasm64-linux-musl",
@@ -124,15 +133,15 @@ if os.environ.get("WASMOS_CROSS_WHEEL") == "1":
     _orig_get_path = sysconfig.get_path
     def _wasmos_get_path(name, *args, **kwargs):
         if name in ("include", "platinclude"):
-            return f"{_sr}/include/python3.13"
+            return f"{_sr}/include/python__PY_VER__"
         return _orig_get_path(name, *args, **kwargs)
     sysconfig.get_path = _wasmos_get_path
 
     _orig_get_paths = sysconfig.get_paths
     def _wasmos_get_paths(*args, **kwargs):
         p = dict(_orig_get_paths(*args, **kwargs))
-        p["include"] = f"{_sr}/include/python3.13"
-        p["platinclude"] = f"{_sr}/include/python3.13"
+        p["include"] = f"{_sr}/include/python__PY_VER__"
+        p["platinclude"] = f"{_sr}/include/python__PY_VER__"
         return p
     sysconfig.get_paths = _wasmos_get_paths
 '''
@@ -469,7 +478,13 @@ def fix_pkgconfig_prefixes(sysroot: pathlib.Path) -> None:
             p.chmod(0o755)
 
 
-def prepare_rust_pyo3(sdk_dir: pathlib.Path, tc_dir: pathlib.Path, sysroot: pathlib.Path) -> None:
+def prepare_rust_pyo3(
+    sdk_dir: pathlib.Path,
+    tc_dir: pathlib.Path,
+    sysroot: pathlib.Path,
+    py_ver: str,
+) -> None:
+    py_nodot = py_ver.replace(".", "")
     sys.path.insert(0, str(tc_dir / "rust"))
     import patch_rust_src  # noqa: E402
 
@@ -515,15 +530,15 @@ sys.exit(subprocess.call(cmd))
     linker_sh.write_text(f'#!/bin/sh\nexec python3 "{linker_py}" "$@"\n', encoding="utf-8")
     linker_sh.chmod(0o755)
 
-    pyo3_cfg = sdk_dir / "pyo3-wasm64-cp313.txt"
+    pyo3_cfg = sdk_dir / f"pyo3-wasm64-cp{py_nodot}.txt"
     pyo3_cfg.write_text(
         "\n".join(
             [
                 "implementation=CPython",
-                "version=3.13",
+                f"version={py_ver}",
                 "shared=true",
                 "abi3=false",
-                "lib_name=python3.13",
+                f"lib_name=python{py_ver}",
                 f"lib_dir={sysroot / 'lib'}",
                 "pointer_width=64",
                 "build_flags=",
@@ -555,7 +570,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk-dir", type=pathlib.Path, default=pathlib.Path("/tmp/wasmos-sdk"))
     parser.add_argument("--org", default=os.environ.get("WASMOS_OCI_ORG", "wasmos-pkgs"))
+    parser.add_argument("--python-version", default=os.environ.get("WASMOS_PYTHON_VERSION", "3.13"))
     args = parser.parse_args()
+
+    py_ver = args.python_version.strip()
+    py_nodot = py_ver.replace(".", "")
+    py_pkg = python_oci_pkg(py_ver)
+    oci_pkgs = [*BASE_OCI_PKGS, py_pkg]
 
     sdk_dir = args.sdk_dir.resolve()
     sdk_dir.mkdir(parents=True, exist_ok=True)
@@ -579,9 +600,9 @@ def main() -> None:
     if cached_sr.is_dir():
         copy_merge(cached_sr, sysroot)
 
-    if not (sysroot / "include/python3.13/Python.h").is_file():
+    if not (sysroot / f"include/python{py_ver}/Python.h").is_file():
         rootfs_dir.mkdir(parents=True, exist_ok=True)
-        for pkg in OCI_PKGS:
+        for pkg in oci_pkgs:
             pull_or_release_extract(args.org, pkg, rootfs_dir, f"{pkg}.tar.gz", cache_dir)
         copy_merge(rootfs_dir / "lib", sysroot / "lib")
         copy_merge(rootfs_dir / "usr", sysroot)
@@ -627,13 +648,14 @@ def main() -> None:
             (cached_sr / "include").mkdir(parents=True, exist_ok=True)
             shutil.copy2(sysroot / "include" / hdr, cached_sr / "include" / hdr)
 
-    prepare_rust_pyo3(sdk_dir, tc_dir, sysroot)
+    prepare_rust_pyo3(sdk_dir, tc_dir, sysroot, py_ver)
 
     cross_py = sdk_dir / "cross-python"
     cross_py.mkdir(parents=True, exist_ok=True)
-    (cross_py / "sitecustomize.py").write_text(SITECUSTOMIZE_PY, encoding="utf-8")
+    (cross_py / "sitecustomize.py").write_text(render_sitecustomize(py_ver), encoding="utf-8")
+    (sdk_dir / "sdk-python-version.txt").write_text(py_ver + "\n", encoding="utf-8")
 
-    orig_sysconfig_files = sorted((sysroot / "lib/python3.13").glob("_sysconfigdata*.py"))
+    orig_sysconfig_files = sorted((sysroot / f"lib/python{py_ver}").glob("_sysconfigdata*.py"))
     ns: dict[str, object] = {}
     if orig_sysconfig_files:
         exec(orig_sysconfig_files[0].read_text(encoding="utf-8"), ns)
@@ -641,7 +663,7 @@ def main() -> None:
     sr_str = str(sdk_dir / "sysroot")
     cc = f"{tc_dir}/bin/{TRIPLE}-clang"
     cxx = f"{tc_dir}/bin/{TRIPLE}-clang++"
-    cflags = f"-O2 -fPIC -I{sr_str}/include/python3.13 -I{sr_str}/include"
+    cflags = f"-O2 -fPIC -I{sr_str}/include/python{py_ver} -I{sr_str}/include"
     ldflags = f"-L{sr_str}/lib"
     btv.update(
         {
@@ -654,18 +676,18 @@ def main() -> None:
             "CONFIGURE_CFLAGS": cflags,
             "PY_CFLAGS": cflags,
             "PY_STDMODULE_CFLAGS": cflags,
-            "CPPFLAGS": f"-I{sr_str}/include/python3.13 -I{sr_str}/include",
+            "CPPFLAGS": f"-I{sr_str}/include/python{py_ver} -I{sr_str}/include",
             "CONFIGURE_CPPFLAGS": f"-I{sr_str}/include",
             "LDFLAGS": ldflags,
             "CONFIGURE_LDFLAGS": ldflags,
             "LDSHARED": f"{cc} -shared {ldflags}",
             "BLDSHARED": f"{cc} -shared {ldflags}",
             "LDCXXSHARED": f"{cxx} -shared {ldflags}",
-            "EXT_SUFFIX": ".cpython-313-wasm64-linux-musl.so",
-            "SOABI": "cpython-313-wasm64-linux-musl",
+            "EXT_SUFFIX": f".cpython-{py_nodot}-wasm64-linux-musl.so",
+            "SOABI": f"cpython-{py_nodot}-wasm64-linux-musl",
             "SHLIB_SUFFIX": ".so",
-            "INCLUDEPY": f"{sr_str}/include/python3.13",
-            "CONFINCLUDEPY": f"{sr_str}/include/python3.13",
+            "INCLUDEPY": f"{sr_str}/include/python{py_ver}",
+            "CONFINCLUDEPY": f"{sr_str}/include/python{py_ver}",
             "INCLUDEDIR": f"{sr_str}/include",
             "CONFINCLUDEDIR": f"{sr_str}/include",
             "LIBDIR": f"{sr_str}/lib",
@@ -680,7 +702,7 @@ def main() -> None:
 
     shutil.rmtree(rootfs_dir, ignore_errors=True)
     shutil.rmtree(cache_dir, ignore_errors=True)
-    print(f"Prepared WasmOS Wheel SDK at {sdk_dir}", flush=True)
+    print(f"Prepared WasmOS Wheel SDK (Python {py_ver}) at {sdk_dir}", flush=True)
 
 
 if __name__ == "__main__":

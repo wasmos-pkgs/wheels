@@ -22,8 +22,18 @@ import urllib.request
 import zipfile
 
 TRIPLE = "wasm64-submilli-linux-musl"
+PY_VERSION = "3.13"
+PY_NODOT = "313"
 EXT_SUFFIX = ".cpython-313-wasm64-linux-musl.so"
 WHEEL_TAG = "cp313-cp313-linux_wasm64"
+
+
+def configure_python_version(py_ver: str) -> None:
+    global PY_VERSION, PY_NODOT, EXT_SUFFIX, WHEEL_TAG
+    PY_VERSION = py_ver.strip()
+    PY_NODOT = PY_VERSION.replace(".", "")
+    EXT_SUFFIX = f".cpython-{PY_NODOT}-wasm64-linux-musl.so"
+    WHEEL_TAG = f"cp{PY_NODOT}-cp{PY_NODOT}-linux_wasm64"
 
 
 WASMOS_EVP_C = r"""#define PY_SSIZE_T_CLEAN
@@ -602,7 +612,7 @@ def build_setuptools_wheel(
         extra_ldflags = entry.get("ldflags", "")
         cc = str(tc_dir / f"bin/{TRIPLE}-clang")
         cxx = str(tc_dir / f"bin/{TRIPLE}-clang++")
-        cflags = f"-O2 -fPIC -I{sysroot / 'include/python3.13'} -I{sysroot / 'include'} {extra_cflags}".strip()
+        cflags = f"-O2 -fPIC -I{sysroot / f'include/python{PY_VERSION}'} -I{sysroot / 'include'} {extra_cflags}".strip()
         ldflags = f"-L{sysroot / 'lib'} {extra_ldflags}".strip()
 
         env = os.environ.copy()
@@ -621,7 +631,7 @@ def build_setuptools_wheel(
         env["RANLIB"] = str(tc_dir / f"bin/{TRIPLE}-ranlib")
         env["CFLAGS"] = cflags
         env["CXXFLAGS"] = cflags
-        env["CPPFLAGS"] = f"-I{sysroot / 'include/python3.13'} -I{sysroot / 'include'} {extra_cflags}".strip()
+        env["CPPFLAGS"] = f"-I{sysroot / f'include/python{PY_VERSION}'} -I{sysroot / 'include'} {extra_cflags}".strip()
         env["LDFLAGS"] = ldflags
         env["LDSHARED"] = f"{cc} -shared {ldflags}".strip()
         env["PKG_CONFIG_PATH"] = str(sysroot / "lib/pkgconfig")
@@ -701,7 +711,7 @@ def build_pyo3_wheel(
         libc_toml.write_text(txt.replace('version = "0.2.185"', 'version = "0.2.195"', 1), encoding="utf-8")
     pic_target_json = sdk_dir / f"pic-target/{TRIPLE}.json"
     linker_sh = sdk_dir / "wasm64-rust-pic-linker.sh"
-    pyo3_cfg = sdk_dir / "pyo3-wasm64-cp313.txt"
+    pyo3_cfg = sdk_dir / f"pyo3-wasm64-cp{PY_NODOT}.txt"
 
     ver, sdist_url, pypi_info = resolve_pypi_sdist(entry["pypi"], entry.get("version", "latest"))
     print(f"Building [pyo3] {entry['pypi']}=={ver} from {sdist_url}", flush=True)
@@ -774,12 +784,13 @@ def build_pyo3_wheel(
         env["__CARGO_TESTS_ONLY_SRC_ROOT"] = str(rust_sysroot / "lib/rustlib/src/rust/library")
         env["PYO3_CONFIG_FILE"] = str(pyo3_cfg)
         env["PYO3_NO_PYTHON"] = "1"
+        env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
         env["PYTHON_SYS_EXECUTABLE"] = sys.executable
         env["CC_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-clang")
         env["CXX_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-clang++")
         env["AR_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-ar")
         env["CFLAGS_wasm64_submilli_linux_musl"] = (
-            f"-O2 -fPIC -I{sysroot / 'include/python3.13'} -I{sysroot / 'include'}"
+            f"-O2 -fPIC -I{sysroot / f'include/python{PY_VERSION}'} -I{sysroot / 'include'}"
         )
         env["CARGO_PROFILE_RELEASE_STRIP"] = "none"
         env["CARGO_PROFILE_RELEASE_LTO"] = "thin"
@@ -906,7 +917,7 @@ def build_openssl_cryptography_wheel(
                 "-O2",
                 "-fPIC",
                 "-shared",
-                f"-I{sysroot / 'include/python3.13'}",
+                f"-I{sysroot / f'include/python{PY_VERSION}'}",
                 f"-I{sysroot / 'include'}",
                 f"-L{sysroot / 'lib'}",
                 str(c_src),
@@ -925,8 +936,17 @@ def main() -> None:
     parser.add_argument("--manifest", type=pathlib.Path, default=pathlib.Path("wheels.toml"))
     parser.add_argument("--sdk-dir", type=pathlib.Path, default=pathlib.Path("/tmp/wasmos-sdk"))
     parser.add_argument("--dist-dir", type=pathlib.Path, default=pathlib.Path("dist"))
+    parser.add_argument("--python-version", default="", help="Target Python minor version (e.g. 3.12, 3.13, 3.14)")
     parser.add_argument("--continue-on-error", action="store_true")
     args = parser.parse_args()
+
+    sdk_resolved = args.sdk_dir.resolve()
+    py_ver = args.python_version.strip()
+    if not py_ver:
+        ver_file = sdk_resolved / "sdk-python-version.txt"
+        py_ver = ver_file.read_text(encoding="utf-8").strip() if ver_file.is_file() else "3.13"
+    configure_python_version(py_ver)
+    print(f"Target Python: {PY_VERSION} (wheel tag={WHEEL_TAG}, ext_suffix={EXT_SUFFIX})", flush=True)
 
     doc = tomllib.loads(args.manifest.read_text(encoding="utf-8"))
     by_name = {w["name"]: w for w in doc.get("wheel", [])}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan parallel GitHub Actions build batches from `wheels.toml`."""
+"""Plan parallel GitHub Actions build batches from `wheels.toml` across Python versions."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=pathlib.Path, default=pathlib.Path("wheels.toml"))
     parser.add_argument("--packages", default="all", help="Comma-separated wheel names or 'all'")
-    parser.add_argument("--batch-size", type=int, default=5)
+    parser.add_argument("--python-versions", default="3.12,3.13,3.14", help="Comma-separated Python minor versions")
+    parser.add_argument("--batch-size", type=int, default=6)
     args = parser.parse_args()
 
     doc = tomllib.loads(args.manifest.read_text(encoding="utf-8"))
@@ -27,15 +28,18 @@ def main() -> None:
             raise SystemExit(f"Unknown wheel(s) in --packages: {unknown}")
         selected = wanted
 
+    py_versions = [v.strip() for v in args.python_versions.split(",") if v.strip()]
     batches: list[dict[str, str]] = []
-    for i in range(0, len(selected), args.batch_size):
-        chunk = selected[i : i + args.batch_size]
-        batches.append(
-            {
-                "label": f"batch-{i // args.batch_size + 1} ({','.join(chunk)})",
-                "packages": ",".join(chunk),
-            }
-        )
+    for py_ver in py_versions:
+        for i in range(0, len(selected), args.batch_size):
+            chunk = selected[i : i + args.batch_size]
+            batches.append(
+                {
+                    "python_version": py_ver,
+                    "label": f"py{py_ver}-batch-{i // args.batch_size + 1} ({','.join(chunk)})",
+                    "packages": ",".join(chunk),
+                }
+            )
     print(json.dumps(batches))
 
 
