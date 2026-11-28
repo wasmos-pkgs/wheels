@@ -530,6 +530,11 @@ def build_setuptools_wheel(
         for k, v in (entry.get("setup_env") or {}).items():
             env[str(k)] = str(v)
 
+        if entry.get("setup_cfg"):
+            scfg = src_dir / "setup.cfg"
+            prev_cfg = scfg.read_text(encoding="utf-8") + "\n\n" if scfg.is_file() else ""
+            scfg.write_text(prev_cfg + str(entry["setup_cfg"]) + "\n", encoding="utf-8")
+
         subprocess.run(
             [
                 sys.executable,
@@ -621,7 +626,24 @@ def build_pyo3_wheel(
         py_src_rel = entry.get("python_source") or maturin.get("python-source") or "."
         py_src_dir = (src_dir / py_src_rel).resolve()
 
-        features: list[str] = list(maturin.get("features") or [])
+        # Guard against crates (e.g. `orjson`) whose `build.rs` checks host `#[cfg(target_arch = "x86_64")]`
+        # instead of `CARGO_CFG_TARGET_ARCH` and emits `cargo:rustc-cfg=feature="avx512"` on x86_64 runners.
+        build_rs = manifest_path.parent / "build.rs"
+        if build_rs.is_file():
+            br_txt = build_rs.read_text(encoding="utf-8", errors="ignore")
+            if "avx512" in br_txt:
+                br_txt = re.sub(r'(?m)^\s*println!\([^\n]*avx512[^\n]*\);\s*$', "", br_txt)
+                build_rs.write_text(br_txt, encoding="utf-8")
+
+        cargo_features_tbl = cargo_doc.get("features") or {}
+        default_feats = list(cargo_features_tbl.get("default") or [])
+        no_default = bool(entry.get("no_default_features", False))
+        features: list[str] = list(entry.get("cargo_features") or maturin.get("features") or [])
+        if any(f in ("avx512", "intrinsics") for f in default_feats):
+            no_default = True
+            for df in default_feats:
+                if df not in ("avx512", "intrinsics") and df not in features:
+                    features.append(df)
         if not features:
             if cargo_has_extension_module_feature(manifest_path):
                 features.append("extension-module")
@@ -646,7 +668,7 @@ def build_pyo3_wheel(
         env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"] = "8"
         env["CARGO_TARGET_WASM64_SUBMILLI_LINUX_MUSL_LINKER"] = str(linker_sh)
         env["CARGO_TARGET_WASM64_SUBMILLI_LINUX_MUSL_RUSTFLAGS"] = (
-            f"--sysroot={rust_sysroot} -C relocation-model=pic"
+            f"--sysroot={rust_sysroot} -C relocation-model=pic --cfg rustix_use_libc"
         )
 
         patch_args = ["--config", f'patch.crates-io.libc.path="{libc_dir}"']
@@ -675,13 +697,23 @@ def build_pyo3_wheel(
             "-Z",
             "json-target-spec",
         ]
+        if no_default:
+            cmd.append("--no-default-features")
         if features:
             cmd.extend(["--features", ",".join(features)])
         subprocess.run(cmd, env=env, check=True)
 
-        built_so = target_dir / f"{TRIPLE}/release/lib{crate_lib_name}.so"
-        if not built_so.is_file():
-            raise RuntimeError(f"Expected cdylib {built_so} was not produced")
+        rel_dir = target_dir / f"{TRIPLE}/release"
+        candidates = [
+            rel_dir / f"lib{crate_lib_name}.so",
+            rel_dir / f"{crate_lib_name}.wasm",
+            rel_dir / f"lib{crate_lib_name}.wasm",
+            rel_dir / f"{crate_lib_name}.so",
+        ]
+        built_so = next((c for c in candidates if c.is_file()), None)
+        if built_so is None:
+            found = [p.name for p in rel_dir.glob("*") if p.is_file() and p.suffix in (".so", ".wasm")]
+            raise RuntimeError(f"Expected cdylib for {crate_lib_name} not found in {rel_dir} (found={found})")
 
         stage = tdir / "wheel-stage"
         stage.mkdir(parents=True, exist_ok=True)

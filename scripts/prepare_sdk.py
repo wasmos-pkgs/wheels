@@ -287,7 +287,18 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
         ]
     )
     run(
-        ["git", "sparse-checkout", "set", "cmake", "llvm/cmake", "runtimes", "libcxx", "libcxxabi"],
+        [
+            "git",
+            "sparse-checkout",
+            "set",
+            "cmake",
+            "llvm/cmake",
+            "llvm/utils/llvm-lit",
+            "third-party",
+            "runtimes",
+            "libcxx",
+            "libcxxabi",
+        ],
         cwd=llvm_dir,
     )
     build_dir = work_dir / "build-libcxx"
@@ -310,6 +321,7 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
             str(build_dir),
             "-DCMAKE_BUILD_TYPE=Release",
             "-DLLVM_ENABLE_RUNTIMES=libcxx;libcxxabi",
+            "-DLLVM_INCLUDE_TESTS=OFF",
             "-DCMAKE_SYSTEM_NAME=Linux",
             f"-DCMAKE_C_COMPILER={cc}",
             f"-DCMAKE_CXX_COMPILER={cxx}",
@@ -342,6 +354,60 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
     run(["cmake", "--install", str(build_dir)])
     shutil.rmtree(llvm_dir, ignore_errors=True)
     shutil.rmtree(build_dir, ignore_errors=True)
+
+
+def install_sanitized_cc_wrappers(tc_dir: pathlib.Path) -> None:
+    """Wrap `<tc>/bin/wasm64-submilli-linux-musl-{clang,clang++,gcc,g++,cc,c++}` so setup.py
+    scripts (e.g. Pillow) that inject host `-I/usr/include` or `-L/usr/lib` never poison cross-builds.
+    """
+    filter_py = tc_dir / "bin/_wasmos_cc_filter.py"
+    filter_py.write_text(
+        f"""#!/usr/bin/env python3
+import os, pathlib, sys
+mode = sys.argv[1]
+raw_args = sys.argv[2:]
+tc_root = pathlib.Path(__file__).resolve().parents[1]
+clang = str(tc_root / ("llvm/bin/clang++" if mode == "cxx" else "llvm/bin/clang"))
+sysroot = str(tc_root / "sysroot")
+
+BAD_INC = {{"/usr/include", "/usr/local/include", "/usr/include/x86_64-linux-gnu"}}
+BAD_LIB = {{"/usr/lib", "/usr/local/lib", "/lib", "/lib64", "/usr/lib64", "/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu"}}
+
+cleaned = []
+skip_next = False
+for i, a in enumerate(raw_args):
+    if skip_next:
+        skip_next = False
+        continue
+    if a in ("-I", "-isystem", "-idirafter") and i + 1 < len(raw_args) and raw_args[i + 1].rstrip("/") in BAD_INC:
+        skip_next = True
+        continue
+    if a in ("-L",) and i + 1 < len(raw_args) and raw_args[i + 1].rstrip("/") in BAD_LIB:
+        skip_next = True
+        continue
+    if a.startswith("-I") and a[2:].rstrip("/") in BAD_INC:
+        continue
+    if a.startswith("-L") and a[2:].rstrip("/") in BAD_LIB:
+        continue
+    cleaned.append(a)
+
+extra = []
+if mode == "cxx" and (tc_root / "sysroot/include/c++/v1").is_dir():
+    extra.append(f"-isystem{{sysroot}}/include/c++/v1")
+
+os.execv(clang, [clang, "--target={TRIPLE}", f"--sysroot={{sysroot}}", *extra, *cleaned])
+""",
+        encoding="utf-8",
+    )
+    filter_py.chmod(0o755)
+    for name in ("clang", "gcc", "cc"):
+        p = tc_dir / f"bin/{TRIPLE}-{name}"
+        p.write_text(f'#!/bin/sh\nexec python3 "$(dirname "$0")/_wasmos_cc_filter.py" cc "$@"\n', encoding="utf-8")
+        p.chmod(0o755)
+    for name in ("clang++", "g++", "c++"):
+        p = tc_dir / f"bin/{TRIPLE}-{name}"
+        p.write_text(f'#!/bin/sh\nexec python3 "$(dirname "$0")/_wasmos_cc_filter.py" cxx "$@"\n', encoding="utf-8")
+        p.chmod(0o755)
 
 
 def fix_pkgconfig_prefixes(sysroot: pathlib.Path) -> None:
@@ -384,6 +450,8 @@ def prepare_rust_pyo3(sdk_dir: pathlib.Path, tc_dir: pathlib.Path, sysroot: path
     spec["has-rpath"] = True
     spec["crt-static-default"] = False
     spec["crt-static-respected"] = True
+    spec["dll-prefix"] = "lib"
+    spec["dll-suffix"] = ".so"
     (pic_target_dir / f"{TRIPLE}.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
 
     linker_py = sdk_dir / "wasm64_rust_pic_linker.py"
@@ -463,6 +531,7 @@ def main() -> None:
 
     if not (tc_dir / f"bin/{TRIPLE}-clang").is_file():
         pull_or_release_extract(args.org, "toolchain", tc_dir, "toolchain-linux-amd64.tar.zst", cache_dir)
+    install_sanitized_cc_wrappers(tc_dir)
 
     sysroot = tc_dir / "sysroot"
     sdk_sysroot_link = sdk_dir / "sysroot"

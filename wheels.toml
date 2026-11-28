@@ -53,6 +53,7 @@ name = "cbor2"
 pypi = "cbor2"
 version = "latest"
 driver = "setuptools"
+setup_env = { CBOR2_BUILD_C_EXTENSION = "1" }
 
 [[wheel]]
 name = "regex"
@@ -228,6 +229,7 @@ pypi = "pillow"
 version = "latest"
 driver = "setuptools"
 setup_env = { ZLIB_ROOT = "/tmp/wasmos-sdk/sysroot", JPEG_ROOT = "/tmp/wasmos-sdk/sysroot", MAX_CONCURRENCY = "4" }
+setup_cfg = "[build_ext]\ndisable-platform-guessing = True\nzlib = enable\njpeg = enable"
 
 [[wheel]]
 name = "lxml"
@@ -329,8 +331,8 @@ version = "latest"
 driver = "setuptools"
 
 [[wheel]]
-name = "pyrsistent"
-pypi = "pyrsistent"
+name = "rcssmin"
+pypi = "rcssmin"
 version = "latest"
 driver = "setuptools"
 
