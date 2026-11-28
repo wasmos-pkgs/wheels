@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Prepare `/tmp/wasmos-sdk` for cross-compiling `linux_wasm64` Python wheels:
-  1. Pulls `wasmos-pkgs/toolchain:latest` into `<sdk>/toolchain` (unless already present)
-  2. Pulls `musl`, `zlib`, `bzip2`, `xz`, `sqlite`, `ncurses`, `openssl`, `python` into `<sdk>/sysroot`
-  3. Builds static `-fPIC` C libraries (`libyaml`, `jpeg-9f`, `libpng`, `libxml2`, `libxslt`) into `<sdk>/sysroot`
+  1. Pulls `wasmos-pkgs/toolchain:latest` into `<sdk>/toolchain` (from GHCR or `sdk-v0.2.0` release fallback)
+  2. Merges `musl`, `zlib`, `bzip2`, `xz`, `sqlite`, `ncurses`, `openssl`, `python` directly into `<sdk>/toolchain/sysroot`
+     (and symlinks `<sdk>/sysroot -> toolchain/sysroot` so `wasm64-submilli-linux-musl-clang` finds all headers/libs by default)
+  3. Builds static `-fPIC` C libraries (`libyaml`, `jpeg-9f`, `libpng`, `libxml2`, `libxslt`) + LLVM 21 `libc++`/`libc++abi`
   4. Prepares the PIC Rust `wasm64-submilli-linux-musl` `build-std` sysroot (`libc` 0.2.195) + `pyo3` config
-  5. Generates `<sdk>/cross-python/sitecustomize.py` for host CPython 3.13 cross-builds
+  5. Generates `<sdk>/cross-python/{sitecustomize.py,_wasmos_sysconfigdata.py}` for host CPython 3.13 cross-builds
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -17,13 +19,17 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import urllib.request
+import urllib.error
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import oci  # noqa: E402
 
 TRIPLE = "wasm64-submilli-linux-musl"
 OCI_PKGS = ["musl", "zlib", "bzip2", "xz", "sqlite", "ncurses", "openssl", "python"]
+SDK_RELEASE_BASE = os.environ.get(
+    "WASMOS_SDK_RELEASE_URL",
+    "https://github.com/wasmos-pkgs/wheels/releases/download/sdk-v0.2.0",
+)
 
 STATIC_PIC_LIBS = [
     (
@@ -48,7 +54,7 @@ STATIC_PIC_LIBS = [
         "libxml2-2.13.6",
         "https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.6.tar.xz",
         "lib/libxml2.a",
-        ["--disable-shared", "--enable-static", "--without-python", "--without-lzma", "--with-zlib"],
+        ["--disable-shared", "--enable-static", "--without-python", "--without-lzma"],
     ),
     (
         "libxslt-1.1.42",
@@ -137,6 +143,54 @@ def run(cmd: list[str], cwd: pathlib.Path | None = None, env: dict[str, str] | N
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
 
 
+def sha256_file(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def curl_download(url: str, dst: pathlib.Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    run(["curl", "-fsSL", "--retry", "3", "-o", str(dst), url])
+
+
+def load_sdk_release_manifest(cache_dir: pathlib.Path) -> dict[str, str]:
+    manifest_file = cache_dir / "sdk-manifest.json"
+    if not manifest_file.is_file():
+        curl_download(f"{SDK_RELEASE_BASE}/sdk-manifest.json", manifest_file)
+    data = json.loads(manifest_file.read_text(encoding="utf-8"))
+    return dict(data.get("sha256", {}))
+
+
+def pull_or_release_extract(
+    org: str,
+    pkg: str,
+    dest: pathlib.Path,
+    release_filename: str,
+    cache_dir: pathlib.Path,
+) -> None:
+    try:
+        oci.pull_oci_archive(f"{org}/{pkg}", "latest", dest)
+        return
+    except (urllib.error.HTTPError, RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"[info] GHCR pull for {org}/{pkg}:latest unavailable ({exc}); fetching {release_filename} from {SDK_RELEASE_BASE}", flush=True)
+
+    digests = load_sdk_release_manifest(cache_dir)
+    archive = cache_dir / release_filename
+    if not archive.is_file():
+        curl_download(f"{SDK_RELEASE_BASE}/{release_filename}", archive)
+    expected = digests.get(release_filename)
+    if expected:
+        actual = sha256_file(archive)
+        if actual != expected:
+            raise RuntimeError(f"SHA-256 mismatch for {release_filename}: expected {expected}, got {actual}")
+    dest.mkdir(parents=True, exist_ok=True)
+    is_zstd = release_filename.endswith(".zst")
+    run(["tar", "--zstd" if is_zstd else "-z", "-xf", str(archive), "-C", str(dest)])
+
+
 def copy_merge(src: pathlib.Path, dst: pathlib.Path) -> None:
     if not src.exists():
         return
@@ -183,9 +237,7 @@ def build_static_pic_libs(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir:
         archive = work_dir / url.rsplit("/", 1)[-1]
         if not archive.is_file():
             print(f"Downloading {url}...", flush=True)
-            req = urllib.request.Request(url, headers={"User-Agent": "wasmos-wheels/1.0"})
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                archive.write_bytes(resp.read())
+            curl_download(url, archive)
         ext_dir = work_dir / f"src-{name}"
         if ext_dir.exists():
             shutil.rmtree(ext_dir)
@@ -202,14 +254,94 @@ def build_static_pic_libs(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir:
             f"--prefix={sysroot}",
             *extra_cfg,
         ]
+        if name.startswith("libxml2"):
+            cfg_cmd.append(f"--with-zlib={sysroot}")
         if name.startswith("libxslt"):
             cfg_cmd.append(f"--with-libxml-prefix={sysroot}")
         run(cfg_cmd, cwd=src, env=env)
         run(["make", f"-j{os.cpu_count() or 4}"], cwd=src, env=env)
         run(["make", "install"], cwd=src, env=env)
-        # Remove any `.la` libtool files so clang/pkg-config never read stale paths
         for la in (sysroot / "lib").glob("*.la"):
             la.unlink()
+
+
+def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.Path) -> None:
+    if (sysroot / "lib/libc++.a").is_file() and (sysroot / "include/c++/v1/vector").is_file():
+        print("[cached] libc++ & libc++abi", flush=True)
+        return
+    llvm_dir = work_dir / "llvm-cxx"
+    if llvm_dir.exists():
+        shutil.rmtree(llvm_dir)
+    run(
+        [
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            "--filter=blob:none",
+            "--sparse",
+            "--branch",
+            "llvmorg-21.1.8",
+            "https://github.com/llvm/llvm-project.git",
+            str(llvm_dir),
+        ]
+    )
+    run(
+        ["git", "sparse-checkout", "set", "cmake", "llvm/cmake", "runtimes", "libcxx", "libcxxabi"],
+        cwd=llvm_dir,
+    )
+    build_dir = work_dir / "build-libcxx"
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    gen = "Ninja" if shutil.which("ninja") else "Unix Makefiles"
+    cc = str(tc_dir / f"bin/{TRIPLE}-clang")
+    cxx = str(tc_dir / f"bin/{TRIPLE}-clang++")
+    ar = str(tc_dir / f"bin/{TRIPLE}-ar")
+    ranlib = str(tc_dir / f"bin/{TRIPLE}-ranlib")
+    cxx_flags = "-O2 -fPIC -fwasm-exceptions -D_LIBCPP_HAS_MUSL_LIBC=1"
+    run(
+        [
+            "cmake",
+            "-G",
+            gen,
+            "-S",
+            str(llvm_dir / "runtimes"),
+            "-B",
+            str(build_dir),
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DLLVM_ENABLE_RUNTIMES=libcxx;libcxxabi",
+            "-DCMAKE_SYSTEM_NAME=Linux",
+            f"-DCMAKE_C_COMPILER={cc}",
+            f"-DCMAKE_CXX_COMPILER={cxx}",
+            f"-DCMAKE_AR={ar}",
+            f"-DCMAKE_RANLIB={ranlib}",
+            "-DCMAKE_C_COMPILER_WORKS=ON",
+            "-DCMAKE_CXX_COMPILER_WORKS=ON",
+            f"-DCMAKE_C_FLAGS={cxx_flags}",
+            f"-DCMAKE_CXX_FLAGS={cxx_flags}",
+            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+            f"-DCMAKE_INSTALL_PREFIX={sysroot}",
+            "-DLIBCXX_HAS_MUSL_LIBC=ON",
+            "-DLIBCXX_ENABLE_SHARED=OFF",
+            "-DLIBCXX_ENABLE_STATIC=ON",
+            "-DLIBCXX_ENABLE_FILESYSTEM=ON",
+            "-DLIBCXX_ENABLE_THREADS=ON",
+            "-DLIBCXX_ENABLE_EXCEPTIONS=ON",
+            "-DLIBCXX_CXX_ABI=libcxxabi",
+            "-DLIBCXX_INCLUDE_BENCHMARKS=OFF",
+            "-DLIBCXX_INCLUDE_TESTS=OFF",
+            "-DLIBCXXABI_ENABLE_SHARED=OFF",
+            "-DLIBCXXABI_ENABLE_STATIC=ON",
+            "-DLIBCXXABI_ENABLE_THREADS=ON",
+            "-DLIBCXXABI_ENABLE_EXCEPTIONS=ON",
+            "-DLIBCXXABI_USE_LLVM_UNWINDER=OFF",
+            "-DLIBCXXABI_INCLUDE_TESTS=OFF",
+        ]
+    )
+    run(["cmake", "--build", str(build_dir), "-j", str(os.cpu_count() or 4)])
+    run(["cmake", "--install", str(build_dir)])
+    shutil.rmtree(llvm_dir, ignore_errors=True)
+    shutil.rmtree(build_dir, ignore_errors=True)
 
 
 def fix_pkgconfig_prefixes(sysroot: pathlib.Path) -> None:
@@ -224,6 +356,13 @@ def fix_pkgconfig_prefixes(sysroot: pathlib.Path) -> None:
             else:
                 lines.append(line)
         pc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for cfg_bin in ("xml2-config", "xslt-config"):
+        p = sysroot / "bin" / cfg_bin
+        if p.is_file():
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            lines = [f"prefix={sysroot}" if l.startswith("prefix=") else l for l in txt.splitlines()]
+            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            p.chmod(0o755)
 
 
 def prepare_rust_pyo3(sdk_dir: pathlib.Path, tc_dir: pathlib.Path, sysroot: pathlib.Path) -> None:
@@ -256,10 +395,10 @@ cmd = [
     "{tc_dir / 'llvm/bin/clang'}",
     "-shared",
     "--target={TRIPLE}",
-    "--sysroot={tc_dir / 'sysroot'}",
+    "--sysroot={sysroot}",
     "-L{sysroot / 'lib'}",
     *args,
-    "{tc_dir / 'sysroot/lib/libclang_rt.builtins-wasm64.a'}",
+    "{sysroot / 'lib/libclang_rt.builtins-wasm64.a'}",
 ]
 sys.exit(subprocess.call(cmd))
 """,
@@ -313,47 +452,92 @@ def main() -> None:
     args = parser.parse_args()
 
     sdk_dir = args.sdk_dir.resolve()
+    sdk_dir.mkdir(parents=True, exist_ok=True)
     tc_dir = sdk_dir / "toolchain"
     rootfs_dir = sdk_dir / "rootfs"
-    sysroot = sdk_dir / "sysroot"
+    cache_dir = sdk_dir / "src-cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    # Preserve any cached static libs if actions/cache restored `<sdk>/cached-sysroot`
+    cached_sr = sdk_dir / "cached-sysroot"
 
     if not (tc_dir / f"bin/{TRIPLE}-clang").is_file():
-        oci.pull_oci_archive(f"{args.org}/toolchain", "latest", tc_dir)
+        pull_or_release_extract(args.org, "toolchain", tc_dir, "toolchain-linux-amd64.tar.zst", cache_dir)
+
+    sysroot = tc_dir / "sysroot"
+    sdk_sysroot_link = sdk_dir / "sysroot"
+    if not sdk_sysroot_link.exists() and not sdk_sysroot_link.is_symlink():
+        sdk_sysroot_link.symlink_to("toolchain/sysroot")
+
+    if cached_sr.is_dir():
+        copy_merge(cached_sr, sysroot)
 
     if not (sysroot / "include/python3.13/Python.h").is_file():
         rootfs_dir.mkdir(parents=True, exist_ok=True)
         for pkg in OCI_PKGS:
-            oci.pull_oci_archive(f"{args.org}/{pkg}", "latest", rootfs_dir)
-        copy_merge(tc_dir / "sysroot", sysroot)
+            pull_or_release_extract(args.org, pkg, rootfs_dir, f"{pkg}.tar.gz", cache_dir)
         copy_merge(rootfs_dir / "lib", sysroot / "lib")
         copy_merge(rootfs_dir / "usr", sysroot)
-        # Resolve `/lib/libc.so` absolute symlink inside sysroot/lib
         libc_sym = sysroot / "lib/libc.so"
         if libc_sym.is_symlink() and str(os.readlink(libc_sym)).startswith("/"):
             libc_sym.unlink()
             shutil.copy2(rootfs_dir / "lib/libc.so", libc_sym)
 
-    build_static_pic_libs(tc_dir, sysroot, sdk_dir / "src-cache")
+    build_static_pic_libs(tc_dir, sysroot, cache_dir)
+    try:
+        build_libcxx(tc_dir, sysroot, cache_dir)
+    except Exception as exc:
+        print(f"[WARN] Optional libc++/libc++abi build failed ({exc}); C/Rust wheels unaffected", flush=True)
+
     fix_pkgconfig_prefixes(sysroot)
+
+    # Save built static libraries + C++ headers into `cached-sysroot` for GitHub Actions cache
+    cached_sr.mkdir(parents=True, exist_ok=True)
+    for rel in (
+        "lib/libyaml.a",
+        "lib/libjpeg.a",
+        "lib/libpng16.a",
+        "lib/libpng.a",
+        "lib/libxml2.a",
+        "lib/libxslt.a",
+        "lib/libexslt.a",
+        "lib/libc++.a",
+        "lib/libc++abi.a",
+    ):
+        src_f = sysroot / rel
+        if src_f.exists() or src_f.is_symlink():
+            dst_f = cached_sr / rel
+            dst_f.parent.mkdir(parents=True, exist_ok=True)
+            if dst_f.exists() or dst_f.is_symlink():
+                dst_f.unlink()
+            if src_f.is_symlink():
+                os.symlink(os.readlink(src_f), dst_f)
+            else:
+                shutil.copy2(src_f, dst_f)
+    for dir_rel in ("include/c++", "include/libxml2", "include/libxslt", "include/libexslt", "include/libpng16", "lib/pkgconfig", "bin"):
+        if (sysroot / dir_rel).is_dir():
+            copy_merge(sysroot / dir_rel, cached_sr / dir_rel)
+    for hdr in ("yaml.h", "jpeglib.h", "jconfig.h", "jmorecfg.h", "jerror.h", "png.h", "pngconf.h", "pnglibconf.h"):
+        if (sysroot / "include" / hdr).exists():
+            (cached_sr / "include").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(sysroot / "include" / hdr, cached_sr / "include" / hdr)
+
     prepare_rust_pyo3(sdk_dir, tc_dir, sysroot)
 
     cross_py = sdk_dir / "cross-python"
     cross_py.mkdir(parents=True, exist_ok=True)
     (cross_py / "sitecustomize.py").write_text(SITECUSTOMIZE_PY, encoding="utf-8")
 
-    # Generate `_wasmos_sysconfigdata.py` from target CPython's `_sysconfigdata__linux_wasm64-linux-musl.py`
-    # so both stdlib `sysconfig` and `setuptools._distutils.sysconfig` see exact wasm64 target vars!
-    orig_sysconfig_files = sorted((rootfs_dir / "usr/lib/python3.13").glob("_sysconfigdata*.py"))
-    if not orig_sysconfig_files:
-        orig_sysconfig_files = sorted((sysroot / "lib/python3.13").glob("_sysconfigdata*.py"))
+    orig_sysconfig_files = sorted((sysroot / "lib/python3.13").glob("_sysconfigdata*.py"))
     ns: dict[str, object] = {}
     if orig_sysconfig_files:
         exec(orig_sysconfig_files[0].read_text(encoding="utf-8"), ns)
     btv = dict(ns.get("build_time_vars") or {})  # type: ignore[arg-type]
+    sr_str = str(sdk_dir / "sysroot")
     cc = f"{tc_dir}/bin/{TRIPLE}-clang"
     cxx = f"{tc_dir}/bin/{TRIPLE}-clang++"
-    cflags = f"-O2 -fPIC -I{sysroot}/include/python3.13 -I{sysroot}/include"
-    ldflags = f"-L{sysroot}/lib"
+    cflags = f"-O2 -fPIC -I{sr_str}/include/python3.13 -I{sr_str}/include"
+    ldflags = f"-L{sr_str}/lib"
     btv.update(
         {
             "CC": cc,
@@ -365,8 +549,8 @@ def main() -> None:
             "CONFIGURE_CFLAGS": cflags,
             "PY_CFLAGS": cflags,
             "PY_STDMODULE_CFLAGS": cflags,
-            "CPPFLAGS": f"-I{sysroot}/include/python3.13 -I{sysroot}/include",
-            "CONFIGURE_CPPFLAGS": f"-I{sysroot}/include",
+            "CPPFLAGS": f"-I{sr_str}/include/python3.13 -I{sr_str}/include",
+            "CONFIGURE_CPPFLAGS": f"-I{sr_str}/include",
             "LDFLAGS": ldflags,
             "CONFIGURE_LDFLAGS": ldflags,
             "LDSHARED": f"{cc} -shared {ldflags}",
@@ -375,11 +559,11 @@ def main() -> None:
             "EXT_SUFFIX": ".cpython-313-wasm64-linux-musl.so",
             "SOABI": "cpython-313-wasm64-linux-musl",
             "SHLIB_SUFFIX": ".so",
-            "INCLUDEPY": f"{sysroot}/include/python3.13",
-            "CONFINCLUDEPY": f"{sysroot}/include/python3.13",
-            "INCLUDEDIR": f"{sysroot}/include",
-            "CONFINCLUDEDIR": f"{sysroot}/include",
-            "LIBDIR": f"{sysroot}/lib",
+            "INCLUDEPY": f"{sr_str}/include/python3.13",
+            "CONFINCLUDEPY": f"{sr_str}/include/python3.13",
+            "INCLUDEDIR": f"{sr_str}/include",
+            "CONFINCLUDEDIR": f"{sr_str}/include",
+            "LIBDIR": f"{sr_str}/lib",
             "MULTIARCH": "wasm64-linux-musl",
             "HOST_GNU_TYPE": TRIPLE,
         }
@@ -389,6 +573,8 @@ def main() -> None:
         encoding="utf-8",
     )
 
+    shutil.rmtree(rootfs_dir, ignore_errors=True)
+    shutil.rmtree(cache_dir, ignore_errors=True)
     print(f"Prepared WasmOS Wheel SDK at {sdk_dir}", flush=True)
 
 

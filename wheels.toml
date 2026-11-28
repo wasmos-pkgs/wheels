@@ -309,3 +309,39 @@ name = "cryptography"
 pypi = "cryptography"
 version = "latest"
 driver = "openssl-cryptography"
+
+[[wheel]]
+name = "coverage"
+pypi = "coverage"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "setproctitle"
+pypi = "setproctitle"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "unicodedata2"
+pypi = "unicodedata2"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "pyrsistent"
+pypi = "pyrsistent"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "rjsmin"
+pypi = "rjsmin"
+version = "latest"
+driver = "setuptools"
+
+[[wheel]]
+name = "cramjam"
+pypi = "cramjam"
+version = "latest"
+driver = "pyo3"

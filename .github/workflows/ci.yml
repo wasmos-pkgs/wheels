@@ -63,7 +63,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential zstd curl git pkg-config xz-utils file
+            build-essential zstd curl git pkg-config xz-utils file cmake ninja-build
 
       - uses: actions/setup-python@v5
         with:
@@ -76,8 +76,8 @@ jobs:
       - name: Cache static PIC sysroot libraries
         uses: actions/cache@v4
         with:
-          path: /tmp/wasmos-sdk/sysroot
-          key: wasmos-wheels-sysroot-v1-${{ hashFiles('scripts/prepare_sdk.py') }}
+          path: /tmp/wasmos-sdk/cached-sysroot
+          key: wasmos-wheels-sysroot-v2-${{ hashFiles('scripts/prepare_sdk.py') }}
 
       - name: Prepare WasmOS Wheel SDK
         env:
@@ -100,7 +100,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 12
       matrix:
         batch: ${{ fromJson(needs.plan.outputs.batches) }}
     name: Build ${{ matrix.batch.label }}

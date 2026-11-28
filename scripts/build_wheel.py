@@ -585,8 +585,16 @@ def build_pyo3_wheel(
     sysroot = sdk_dir / "sysroot"
     strip_bin = tc_dir / f"bin/{TRIPLE}-strip"
     rust_sysroot = sdk_dir / "rust-sysroot"
+    if not (rust_sysroot / "bin/rustc").exists():
+        sys.path.insert(0, str(tc_dir / "rust"))
+        import patch_rust_src  # noqa: E402
+        rust_sysroot, _ = patch_rust_src.prepare_patched_sysroot(rust_sysroot)
     libc_dirs = sorted((rust_sysroot / "lib/rustlib/src/rust/library/vendor").glob("libc-*"))
     libc_dir = libc_dirs[0]
+    libc_toml = libc_dir / "Cargo.toml"
+    txt = libc_toml.read_text(encoding="utf-8")
+    if 'version = "0.2.185"' in txt:
+        libc_toml.write_text(txt.replace('version = "0.2.185"', 'version = "0.2.195"', 1), encoding="utf-8")
     pic_target_json = sdk_dir / f"pic-target/{TRIPLE}.json"
     linker_sh = sdk_dir / "wasm64-rust-pic-linker.sh"
     pyo3_cfg = sdk_dir / "pyo3-wasm64-cp313.txt"
@@ -627,13 +635,19 @@ def build_pyo3_wheel(
         env["PYO3_CONFIG_FILE"] = str(pyo3_cfg)
         env["PYO3_NO_PYTHON"] = "1"
         env["PYTHON_SYS_EXECUTABLE"] = sys.executable
-        env["CC"] = str(tc_dir / f"bin/{TRIPLE}-clang")
-        env["AR"] = str(tc_dir / f"bin/{TRIPLE}-ar")
-        env["CFLAGS"] = f"-O2 -fPIC -I{sysroot / 'include/python3.13'} -I{sysroot / 'include'}"
+        env["CC_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-clang")
+        env["CXX_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-clang++")
+        env["AR_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-ar")
+        env["CFLAGS_wasm64_submilli_linux_musl"] = (
+            f"-O2 -fPIC -I{sysroot / 'include/python3.13'} -I{sysroot / 'include'}"
+        )
         env["CARGO_PROFILE_RELEASE_STRIP"] = "none"
         env["CARGO_PROFILE_RELEASE_LTO"] = "thin"
         env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"] = "8"
-        env["RUSTFLAGS"] = f"--sysroot={rust_sysroot} -C linker={linker_sh} -C relocation-model=pic"
+        env["CARGO_TARGET_WASM64_SUBMILLI_LINUX_MUSL_LINKER"] = str(linker_sh)
+        env["CARGO_TARGET_WASM64_SUBMILLI_LINUX_MUSL_RUSTFLAGS"] = (
+            f"--sysroot={rust_sysroot} -C relocation-model=pic"
+        )
 
         patch_args = ["--config", f'patch.crates-io.libc.path="{libc_dir}"']
         lock_file = find_workspace_cargo_lock(manifest_path, src_dir)
