@@ -15,6 +15,11 @@ import pathlib
 import re
 import zipfile
 
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ModuleNotFoundError:  # pragma: no cover
+    tomllib = None  # type: ignore[assignment]
+
 
 def pep503_normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -62,10 +67,20 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    wheels_toml = pathlib.Path(__file__).resolve().parents[1] / "wheels.toml"
+    allowed_norms: set[str] | None = None
+    if wheels_toml.is_file() and tomllib is not None:
+        doc = tomllib.loads(wheels_toml.read_text(encoding="utf-8"))
+        allowed_norms = {
+            pep503_normalize(w.get("pypi") or w["name"]) for w in doc.get("wheel", [])
+        } | {pep503_normalize(w["name"]) for w in doc.get("wheel", [])}
+
     by_filename: dict[str, dict[str, str]] = {}
     if args.existing_manifest and args.existing_manifest.is_file():
         prev = json.loads(args.existing_manifest.read_text(encoding="utf-8"))
         for item in prev.get("wheels", []):
+            if allowed_norms is not None and item.get("normalized") not in allowed_norms:
+                continue
             by_filename[item["filename"]] = item
 
     for whl in sorted(args.wheels_dir.glob("*.whl")):

@@ -344,6 +344,62 @@ def resolve_pypi_sdist(pypi_name: str, version: str) -> tuple[str, str, dict]:
     return resolved_ver, sdists[0]["url"], data["info"]
 
 
+def _read_uleb128(buf: bytes, idx: int) -> tuple[int, int]:
+    res, shift = 0, 0
+    while True:
+        b = buf[idx]
+        idx += 1
+        res |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return res, idx
+        shift += 7
+
+
+def _read_wasm_str(buf: bytes, idx: int) -> tuple[str, int]:
+    length, idx = _read_uleb128(buf, idx)
+    return buf[idx : idx + length].decode("utf-8", "replace"), idx + length
+
+
+def validate_no_unresolved_unwind_imports(raw: bytes, so_name: str) -> None:
+    idx = 8
+    bad_imports: list[str] = []
+    while idx < len(raw):
+        sec_id = raw[idx]
+        idx += 1
+        sec_len, idx = _read_uleb128(raw, idx)
+        sec_end = idx + sec_len
+        if sec_id == 2:
+            count, p = _read_uleb128(raw, idx)
+            for _ in range(count):
+                mod, p = _read_wasm_str(raw, p)
+                field, p = _read_wasm_str(raw, p)
+                kind = raw[p]
+                p += 1
+                if kind == 0:
+                    _, p = _read_uleb128(raw, p)
+                elif kind == 1:
+                    p += 1
+                    flags, p = _read_uleb128(raw, p)
+                    _, p = _read_uleb128(raw, p)
+                    if flags & 1:
+                        _, p = _read_uleb128(raw, p)
+                elif kind == 2:
+                    flags, p = _read_uleb128(raw, p)
+                    _, p = _read_uleb128(raw, p)
+                    if flags & 1:
+                        _, p = _read_uleb128(raw, p)
+                elif kind == 3:
+                    p += 2
+                elif kind == 4:
+                    p += 1
+                    _, p = _read_uleb128(raw, p)
+                if field.startswith("_Unwind_"):
+                    bad_imports.append(f"{mod}.{field}")
+        idx = sec_end
+    if bad_imports:
+        raise RuntimeError(f"{so_name} contains unresolved unwind imports: {bad_imports}")
+
+
 def strip_and_validate_wasm_so(so_path: pathlib.Path, strip_bin: pathlib.Path) -> None:
     subprocess.run(
         [
@@ -362,6 +418,7 @@ def strip_and_validate_wasm_so(so_path: pathlib.Path, strip_bin: pathlib.Path) -
         raise RuntimeError(f"{so_path.name} is NOT a WebAssembly binary (magic={raw[:4]!r})")
     if b"dylink.0" not in raw or b"submilli.target" not in raw:
         raise RuntimeError(f"{so_path.name} is missing required dylink.0 or submilli.target section")
+    validate_no_unresolved_unwind_imports(raw, so_path.name)
 
 
 def repack_and_validate_wheel(
@@ -481,6 +538,37 @@ def extract_sdist(sdist_url: str, dest: pathlib.Path) -> pathlib.Path:
     return subdirs[0] if len(subdirs) == 1 else ext
 
 
+def apply_wasm64_c_signature_fixes(src_dir: pathlib.Path, entry: dict) -> None:
+    """Fix legacy 1-arg `METH_NOARGS` C function definitions so WebAssembly `call_indirect`
+    signatures match CPython's 2-argument `PyCFunction(PyObject *, PyObject *)` typedef.
+    """
+    name = entry["name"]
+    if name == "xxhash":
+        c_file = src_dir / "src/_xxhash.c"
+        if c_file.is_file():
+            txt = c_file.read_text(encoding="utf-8")
+            patched, n = re.subn(
+                r"(static\s+PyObject\s*\*\s*PYXXH(?:32|64|3_64|3_128)_(?:digest|hexdigest|intdigest|copy|reset)\s*\(\s*PYXXH\w+Object\s*\*\s*self)\s*\)",
+                r"\1, PyObject *_wasm_unused)",
+                txt,
+            )
+            if n:
+                c_file.write_text(patched, encoding="utf-8")
+                print(f"[wasm64-fix] Patched {n} METH_NOARGS signatures in {c_file.name}", flush=True)
+    elif name == "brotli":
+        c_file = src_dir / "python/_brotli.c"
+        if c_file.is_file():
+            txt = c_file.read_text(encoding="utf-8")
+            patched, n = re.subn(
+                r"(brotli_(?:Compressor_(?:flush|finish)|Decompressor_(?:is_finished|can_accept_more_data))\s*\(\s*PyBrotli_(?:Compressor|Decompressor)\s*\*\s*self)\s*\)",
+                r"\1, PyObject *_wasm_unused)",
+                txt,
+            )
+            if n:
+                c_file.write_text(patched, encoding="utf-8")
+                print(f"[wasm64-fix] Patched {n} METH_NOARGS signatures in {c_file.name}", flush=True)
+
+
 def build_setuptools_wheel(
     entry: dict,
     sdk_dir: pathlib.Path,
@@ -496,6 +584,7 @@ def build_setuptools_wheel(
     with tempfile.TemporaryDirectory(prefix=f"whl-{entry['name']}-") as td:
         tdir = pathlib.Path(td)
         src_dir = extract_sdist(sdist_url, tdir)
+        apply_wasm64_c_signature_fixes(src_dir, entry)
         raw_out = tdir / "raw-out"
         raw_out.mkdir()
 

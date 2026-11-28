@@ -140,7 +140,6 @@ name = "zopfli"
 pypi = "zopfli"
 version = "latest"
 driver = "setuptools"
-cflags = "-fno-exceptions -isystem/tmp/wasmos-sdk/sysroot/include/c++/v1"
 
 [[wheel]]
 name = "xxhash"
@@ -173,10 +172,11 @@ version = "latest"
 driver = "setuptools"
 
 [[wheel]]
-name = "wrapt"
-pypi = "wrapt"
+name = "ujson"
+pypi = "ujson"
 version = "latest"
 driver = "setuptools"
+setup_env = { UJSON_BUILD_NO_STRIP = "1" }
 
 [[wheel]]
 name = "lazy-object-proxy"
@@ -213,7 +213,6 @@ name = "editdistance"
 pypi = "editdistance"
 version = "latest"
 driver = "setuptools"
-cflags = "-fno-exceptions -isystem/tmp/wasmos-sdk/sysroot/include/c++/v1"
 
 [[wheel]]
 name = "pillow"

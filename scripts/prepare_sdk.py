@@ -266,8 +266,12 @@ def build_static_pic_libs(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir:
 
 
 def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.Path) -> None:
-    if (sysroot / "lib/libc++.a").is_file() and (sysroot / "include/c++/v1/vector").is_file():
-        print("[cached] libc++ & libc++abi", flush=True)
+    if (
+        (sysroot / "lib/libc++.a").is_file()
+        and (sysroot / "lib/libunwind.a").is_file()
+        and (sysroot / "include/c++/v1/vector").is_file()
+    ):
+        print("[cached] libc++, libc++abi & Unwind-wasm", flush=True)
         return
     llvm_dir = work_dir / "llvm-cxx"
     if llvm_dir.exists():
@@ -299,6 +303,7 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
             "runtimes",
             "libcxx",
             "libcxxabi",
+            "libunwind",
         ],
         cwd=llvm_dir,
     )
@@ -353,6 +358,33 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
     )
     run(["cmake", "--build", str(build_dir), "-j", str(os.cpu_count() or 4)])
     run(["cmake", "--install", str(build_dir)])
+
+    # Compile LLVM's WebAssembly unwinder (`Unwind-wasm.c`) with `-fwasm-exceptions` and archive
+    # it directly into both `libc++abi.a` and `libunwind.a` so every C++ wheel resolves
+    # `_Unwind_RaiseException` / `_Unwind_DeleteException` via native Wasm EH (`__cpp_exception`).
+    unwind_obj = work_dir / "Unwind-wasm.o"
+    run(
+        [
+            cc,
+            "-O2",
+            "-fPIC",
+            "-fwasm-exceptions",
+            "-fexceptions",
+            "-std=c11",
+            f"-I{llvm_dir / 'libunwind/include'}",
+            f"-I{llvm_dir / 'libunwind/src'}",
+            "-c",
+            str(llvm_dir / "libunwind/src/Unwind-wasm.c"),
+            "-o",
+            str(unwind_obj),
+        ]
+    )
+    run([ar, "rcs", str(sysroot / "lib/libc++abi.a"), str(unwind_obj)])
+    run([ranlib, str(sysroot / "lib/libc++abi.a")])
+    run([ar, "rcs", str(sysroot / "lib/libunwind.a"), str(unwind_obj)])
+    run([ranlib, str(sysroot / "lib/libunwind.a")])
+    unwind_obj.unlink(missing_ok=True)
+
     shutil.rmtree(llvm_dir, ignore_errors=True)
     shutil.rmtree(build_dir, ignore_errors=True)
 
@@ -393,7 +425,7 @@ for i, a in enumerate(raw_args):
     cleaned.append(a)
 
 extra = []
-if mode == "cxx":
+if mode == "cxx" or any(a.endswith((".cc", ".cpp", ".cxx", ".C")) for a in cleaned):
     extra.append("-fwasm-exceptions")
     if (tc_root / "sysroot/include/c++/v1").is_dir():
         extra.append(f"-isystem{{sysroot}}/include/c++/v1")
@@ -575,6 +607,7 @@ def main() -> None:
         "lib/libexslt.a",
         "lib/libc++.a",
         "lib/libc++abi.a",
+        "lib/libunwind.a",
     ):
         src_f = sysroot / rel
         if src_f.exists() or src_f.is_symlink():

@@ -216,3 +216,4 @@ jobs:
           git -C site add -A
           git -C site commit -m "chore(index): publish PEP 503 wheel index (${{ github.sha }})"
           git -C site push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" gh-pages:gh-pages
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
