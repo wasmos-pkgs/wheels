@@ -160,9 +160,6 @@ jobs:
     needs: [plan, build-wheels]
     if: always() && needs.plan.outputs.should_publish == 'true' && (needs.build-wheels.result == 'success' || needs.build-wheels.result == 'failure')
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -177,7 +174,7 @@ jobs:
           path: all-wheels
           merge-multiple: true
 
-      - name: Summarize built wheels & upload to GitHub Release ${{ env.RELEASE_TAG }}
+      - name: Upload wheels to GitHub Release ${{ env.RELEASE_TAG }} & publish PEP 503 index to gh-pages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -213,16 +210,9 @@ jobs:
 
           gh release upload "${{ env.RELEASE_TAG }}" site/wheels.json --clobber
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
-
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          git -C site init -b gh-pages
+          git -C site config user.name "github-actions[bot]"
+          git -C site config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C site add -A
+          git -C site commit -m "chore(index): publish PEP 503 wheel index (${{ github.sha }})"
+          git -C site push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" gh-pages:gh-pages
