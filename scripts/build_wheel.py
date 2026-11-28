@@ -567,6 +567,16 @@ def apply_wasm64_c_signature_fixes(src_dir: pathlib.Path, entry: dict) -> None:
             if n:
                 c_file.write_text(patched, encoding="utf-8")
                 print(f"[wasm64-fix] Patched {n} METH_NOARGS signatures in {c_file.name}", flush=True)
+    elif name == "ujson":
+        utils_h = src_dir / "src/ujson/deps/double-conversion/double-conversion/utils.h"
+        if utils_h.is_file():
+            txt = utils_h.read_text(encoding="utf-8")
+            if "defined(__wasm32__)" in txt and "defined(__wasm64__)" not in txt:
+                utils_h.write_text(
+                    txt.replace("defined(__wasm32__)", "defined(__wasm32__) || defined(__wasm64__)"),
+                    encoding="utf-8",
+                )
+                print("[wasm64-fix] Added __wasm64__ to double-conversion/utils.h", flush=True)
 
 
 def build_setuptools_wheel(
