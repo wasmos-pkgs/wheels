@@ -393,8 +393,10 @@ for i, a in enumerate(raw_args):
     cleaned.append(a)
 
 extra = []
-if mode == "cxx" and (tc_root / "sysroot/include/c++/v1").is_dir():
-    extra.append(f"-isystem{{sysroot}}/include/c++/v1")
+if mode == "cxx":
+    extra.append("-fwasm-exceptions")
+    if (tc_root / "sysroot/include/c++/v1").is_dir():
+        extra.append(f"-isystem{{sysroot}}/include/c++/v1")
 
 os.execv(clang, [clang, "--target={TRIPLE}", f"--sysroot={{sysroot}}", *extra, *cleaned])
 """,
