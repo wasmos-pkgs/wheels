@@ -393,7 +393,7 @@ def validate_no_unresolved_unwind_imports(raw: bytes, so_name: str) -> None:
                 elif kind == 4:
                     p += 1
                     _, p = _read_uleb128(raw, p)
-                if field.startswith("_Unwind_"):
+                if field.startswith("_Unwind_") or field in ("logAPIs", "logUnwinding", "logDWARF"):
                     bad_imports.append(f"{mod}.{field}")
         idx = sec_end
     if bad_imports:

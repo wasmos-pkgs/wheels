@@ -371,6 +371,7 @@ def build_libcxx(tc_dir: pathlib.Path, sysroot: pathlib.Path, work_dir: pathlib.
             "-fwasm-exceptions",
             "-fexceptions",
             "-fvisibility=hidden",
+            "-DNDEBUG",
             "-D_LIBUNWIND_HIDE_SYMBOLS=1",
             "-std=c23",
             f"-I{llvm_dir / 'libunwind/include'}",
