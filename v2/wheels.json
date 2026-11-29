@@ -3,16 +3,16 @@
   "abi": 2,
   "platform": "linux_wasm64",
   "triple": "wasm64-submilli-linux-musl",
-  "toolchain_digest": "sha256:50ba320f71b0d95e58fd366ecc77f3952b92094b9747a415aa683478dc1c1e30",
+  "toolchain_digest": "sha256:777eacdf43b9014568f25166446c405a30576ef1a2468ddff6ddb22398a9d0a7",
   "python": [
     "cp312",
     "cp313",
     "cp314",
     "cp38"
   ],
-  "generated_at": "2026-11-29T06:09:57Z",
-  "package_count": 53,
-  "wheel_count": 151,
+  "generated_at": "2026-11-29T07:30:56Z",
+  "package_count": 54,
+  "wheel_count": 154,
   "wheels": [
     {
       "filename": "aiohttp-3.14.5-cp312-cp312-linux_wasm64.whl",
@@ -838,6 +838,39 @@
       "sha256": "70ce035f3a4d54d7d4f75ef44fc6664f77cb84ddc2f9636991fbe388354854ee",
       "size": "663700",
       "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/nh3-0.3.8-cp314-cp314-linux_wasm64.whl"
+    },
+    {
+      "filename": "orjson-3.11.8-cp312-cp312-linux_wasm64.whl",
+      "name": "orjson",
+      "normalized": "orjson",
+      "version": "3.11.8",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "0af1e841bb954e8ea5fe20dabaa0e26d609f03a75f5d36c63d262fe04d6f3ae7",
+      "size": "217555",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/orjson-3.11.8-cp312-cp312-linux_wasm64.whl"
+    },
+    {
+      "filename": "orjson-3.11.8-cp313-cp313-linux_wasm64.whl",
+      "name": "orjson",
+      "normalized": "orjson",
+      "version": "3.11.8",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "6723d4cede00e97a7aa75861de996a0234e12f8cbb0bed203c0a126a74e5a9fa",
+      "size": "217299",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/orjson-3.11.8-cp313-cp313-linux_wasm64.whl"
+    },
+    {
+      "filename": "orjson-3.11.8-cp314-cp314-linux_wasm64.whl",
+      "name": "orjson",
+      "normalized": "orjson",
+      "version": "3.11.8",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "9838905f097236e3b391815392c7b8cd63fd5da19062cade0b28f840a5da6a67",
+      "size": "217645",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/orjson-3.11.8-cp314-cp314-linux_wasm64.whl"
     },
     {
       "filename": "peewee-4.5.3-cp312-cp312-linux_wasm64.whl",
