@@ -884,9 +884,16 @@ def build_pyo3_wheel(
             *patch_args,
             "-Z",
             "build-std=core,alloc,std,panic_abort",
-            "-Z",
-            "json-target-spec",
         ]
+        z_help = subprocess.run(
+            [str(cargo_bin), "-Z", "help"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if "json-target-spec" in (z_help.stdout or "") + (z_help.stderr or ""):
+            cmd.extend(["-Z", "json-target-spec"])
         if no_default:
             cmd.append("--no-default-features")
         if features:
