@@ -850,7 +850,13 @@ def build_pyo3_wheel(
         env["__CARGO_TESTS_ONLY_SRC_ROOT"] = str(rust_src_lib)
         env["PYO3_CONFIG_FILE"] = str(pyo3_cfg)
         env.pop("PYO3_NO_PYTHON", None)
-        env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
+        # Only set PYO3_USE_ABI3_FORWARD_COMPATIBILITY when the crate actually uses `abi3`:
+        # in pyo3-build-config 0.28+, setting it unconditionally forces `Py_LIMITED_API`,
+        # hiding CPython internals needed by `pyo3-ffi`-only crates like `orjson`.
+        if "abi3" in manifest_path.read_text(encoding="utf-8", errors="ignore"):
+            env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
+        else:
+            env.pop("PYO3_USE_ABI3_FORWARD_COMPATIBILITY", None)
         env["PYTHON_SYS_EXECUTABLE"] = sys.executable
         env["CC_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-clang")
         env["CXX_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-clang++")
