@@ -10,9 +10,9 @@
     "cp314",
     "cp38"
   ],
-  "generated_at": "2026-11-29T05:38:34Z",
-  "package_count": 41,
-  "wheel_count": 115,
+  "generated_at": "2026-11-29T06:01:15Z",
+  "package_count": 48,
+  "wheel_count": 136,
   "wheels": [
     {
       "filename": "aiohttp-3.14.5-cp312-cp312-linux_wasm64.whl",
@@ -145,6 +145,39 @@
       "sha256": "89a5685856b17e8394c1c7cb47f0c0c82fcbe6788b13e32a4878d2b007053c43",
       "size": "338024",
       "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/brotli-1.2.1-cp314-cp314-linux_wasm64.whl"
+    },
+    {
+      "filename": "cbor2-6.3.0-cp312-cp312-linux_wasm64.whl",
+      "name": "cbor2",
+      "normalized": "cbor2",
+      "version": "6.3.0",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "457058be12c06cc1cae67a77a5625c8200bbff2dcedab41db35e881426fc87f9",
+      "size": "315881",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/cbor2-6.3.0-cp312-cp312-linux_wasm64.whl"
+    },
+    {
+      "filename": "cbor2-6.3.0-cp313-cp313-linux_wasm64.whl",
+      "name": "cbor2",
+      "normalized": "cbor2",
+      "version": "6.3.0",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "cd75c0954546cd0573e5eed066133e074002e8bd16f560e4a28c309a4c2232ab",
+      "size": "314365",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/cbor2-6.3.0-cp313-cp313-linux_wasm64.whl"
+    },
+    {
+      "filename": "cbor2-6.3.0-cp314-cp314-linux_wasm64.whl",
+      "name": "cbor2",
+      "normalized": "cbor2",
+      "version": "6.3.0",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "a9e2c5136d83663d29953d08a2ed53230e588ff4cba817651ecd5f6af1499e66",
+      "size": "321235",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/cbor2-6.3.0-cp314-cp314-linux_wasm64.whl"
     },
     {
       "filename": "ciso8601-2.4.1-cp312-cp312-linux_wasm64.whl",
@@ -376,6 +409,72 @@
       "sha256": "01ecf7eef91e6bd2f678eb67695f18efe72c0c18757c5255a18fdd6e28d585ff",
       "size": "135163",
       "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/httptools-0.9.0-cp314-cp314-linux_wasm64.whl"
+    },
+    {
+      "filename": "jellyfish-1.3.0-cp312-cp312-linux_wasm64.whl",
+      "name": "jellyfish",
+      "normalized": "jellyfish",
+      "version": "1.3.0",
+      "abi": 2,
+      "requires_python": ">=3.11",
+      "sha256": "175f8f8b1d1e3152f011c30bd89520684a0b57336495363292956c399f649df2",
+      "size": "198345",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/jellyfish-1.3.0-cp312-cp312-linux_wasm64.whl"
+    },
+    {
+      "filename": "jellyfish-1.3.0-cp313-cp313-linux_wasm64.whl",
+      "name": "jellyfish",
+      "normalized": "jellyfish",
+      "version": "1.3.0",
+      "abi": 2,
+      "requires_python": ">=3.11",
+      "sha256": "c590d82e18718e7aa04198d4ff14031cb898d14baa4d93edd6eeb6e832107569",
+      "size": "198228",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/jellyfish-1.3.0-cp313-cp313-linux_wasm64.whl"
+    },
+    {
+      "filename": "jellyfish-1.3.0-cp314-cp314-linux_wasm64.whl",
+      "name": "jellyfish",
+      "normalized": "jellyfish",
+      "version": "1.3.0",
+      "abi": 2,
+      "requires_python": ">=3.11",
+      "sha256": "cba779b87f78f7d9aae1eb9c100b97d82254e6c5414bfdf9a56bbc02aee61167",
+      "size": "199700",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/jellyfish-1.3.0-cp314-cp314-linux_wasm64.whl"
+    },
+    {
+      "filename": "jiter-0.19.0-cp312-cp312-linux_wasm64.whl",
+      "name": "jiter",
+      "normalized": "jiter",
+      "version": "0.19.0",
+      "abi": 2,
+      "requires_python": ">=3.11",
+      "sha256": "34be63467d2c64fa8e5d2013550eb74198a92dcea57b741931f8d7d7eda586bd",
+      "size": "177115",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/jiter-0.19.0-cp312-cp312-linux_wasm64.whl"
+    },
+    {
+      "filename": "jiter-0.19.0-cp313-cp313-linux_wasm64.whl",
+      "name": "jiter",
+      "normalized": "jiter",
+      "version": "0.19.0",
+      "abi": 2,
+      "requires_python": ">=3.11",
+      "sha256": "b6b879d1161e18ef077c24420fc88dca125743efd1d21dbc3976fe114c92b832",
+      "size": "175909",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/jiter-0.19.0-cp313-cp313-linux_wasm64.whl"
+    },
+    {
+      "filename": "jiter-0.19.0-cp314-cp314-linux_wasm64.whl",
+      "name": "jiter",
+      "normalized": "jiter",
+      "version": "0.19.0",
+      "abi": 2,
+      "requires_python": ">=3.11",
+      "sha256": "89491a6161b49f51fe08f7de3912692e7ef721853dd638293df51045d0b31ff3",
+      "size": "180904",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/jiter-0.19.0-cp314-cp314-linux_wasm64.whl"
     },
     {
       "filename": "lazy_object_proxy-1.13.0-cp312-cp312-linux_wasm64.whl",
@@ -642,6 +741,39 @@
       "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/multidict-7.2.1-cp314-cp314-linux_wasm64.whl"
     },
     {
+      "filename": "nh3-0.3.8-cp312-cp312-linux_wasm64.whl",
+      "name": "nh3",
+      "normalized": "nh3",
+      "version": "0.3.8",
+      "abi": 2,
+      "requires_python": ">=3.9",
+      "sha256": "ccb144d6c708d95453007a91531ba304f07bbda24fb23107e99ad29525288168",
+      "size": "663770",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/nh3-0.3.8-cp312-cp312-linux_wasm64.whl"
+    },
+    {
+      "filename": "nh3-0.3.8-cp313-cp313-linux_wasm64.whl",
+      "name": "nh3",
+      "normalized": "nh3",
+      "version": "0.3.8",
+      "abi": 2,
+      "requires_python": ">=3.9",
+      "sha256": "9ce9790ba6c5687dd032daa427e680e179d3fc075803e20dfd03a7f14a060ada",
+      "size": "663696",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/nh3-0.3.8-cp313-cp313-linux_wasm64.whl"
+    },
+    {
+      "filename": "nh3-0.3.8-cp314-cp314-linux_wasm64.whl",
+      "name": "nh3",
+      "normalized": "nh3",
+      "version": "0.3.8",
+      "abi": 2,
+      "requires_python": ">=3.9",
+      "sha256": "70ce035f3a4d54d7d4f75ef44fc6664f77cb84ddc2f9636991fbe388354854ee",
+      "size": "663700",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/nh3-0.3.8-cp314-cp314-linux_wasm64.whl"
+    },
+    {
       "filename": "peewee-4.5.3-cp312-cp312-linux_wasm64.whl",
       "name": "peewee",
       "normalized": "peewee",
@@ -772,6 +904,39 @@
       "sha256": "bb5dc925a31c3b3754036b7ac693a2924c7fbba2e87c0188a91f1a509afb9564",
       "size": "1619807",
       "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/pycryptodomex-3.24.2-cp38-abi3-linux_wasm64.whl"
+    },
+    {
+      "filename": "pydantic_core-2.50.5-cp312-cp312-linux_wasm64.whl",
+      "name": "pydantic_core",
+      "normalized": "pydantic-core",
+      "version": "2.50.5",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "33cc99f476a7ab137e09dfc9ade9742cf0c940063c1330da75a4f9436b25b2d9",
+      "size": "2514570",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/pydantic_core-2.50.5-cp312-cp312-linux_wasm64.whl"
+    },
+    {
+      "filename": "pydantic_core-2.50.5-cp313-cp313-linux_wasm64.whl",
+      "name": "pydantic_core",
+      "normalized": "pydantic-core",
+      "version": "2.50.5",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "28cff352f8244630ef644d00a5d3470d626160279245c98169b2e765966d0c41",
+      "size": "2515305",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/pydantic_core-2.50.5-cp313-cp313-linux_wasm64.whl"
+    },
+    {
+      "filename": "pydantic_core-2.50.5-cp314-cp314-linux_wasm64.whl",
+      "name": "pydantic_core",
+      "normalized": "pydantic-core",
+      "version": "2.50.5",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "0f21b688feaf0403309df857a4a48ba9916d4107f81f75c0c0820b9c17a6a5d5",
+      "size": "2563610",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/pydantic_core-2.50.5-cp314-cp314-linux_wasm64.whl"
     },
     {
       "filename": "pyyaml-6.0.4-cp312-cp312-linux_wasm64.whl",
@@ -1038,6 +1203,39 @@
       "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/sqlalchemy-2.1.9-cp314-cp314-linux_wasm64.whl"
     },
     {
+      "filename": "tiktoken-0.14.0-cp312-cp312-linux_wasm64.whl",
+      "name": "tiktoken",
+      "normalized": "tiktoken",
+      "version": "0.14.0",
+      "abi": 2,
+      "requires_python": ">=3.9",
+      "sha256": "5dfb6b65f5067c2baa737a99403f6e5995757f619307ea856a469ed2ae6852ad",
+      "size": "898431",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/tiktoken-0.14.0-cp312-cp312-linux_wasm64.whl"
+    },
+    {
+      "filename": "tiktoken-0.14.0-cp313-cp313-linux_wasm64.whl",
+      "name": "tiktoken",
+      "normalized": "tiktoken",
+      "version": "0.14.0",
+      "abi": 2,
+      "requires_python": ">=3.9",
+      "sha256": "33bd9593f189195a21acdd3ceec0a581e5a5151c92dbba402ab6696298807af5",
+      "size": "898953",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/tiktoken-0.14.0-cp313-cp313-linux_wasm64.whl"
+    },
+    {
+      "filename": "tiktoken-0.14.0-cp314-cp314-linux_wasm64.whl",
+      "name": "tiktoken",
+      "normalized": "tiktoken",
+      "version": "0.14.0",
+      "abi": 2,
+      "requires_python": ">=3.9",
+      "sha256": "c96672461870d6214d00fdf784ff5ba483b146887b6c1627230135c136fb5d81",
+      "size": "900199",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/tiktoken-0.14.0-cp314-cp314-linux_wasm64.whl"
+    },
+    {
       "filename": "time_machine-3.6.0-cp312-cp312-linux_wasm64.whl",
       "name": "time-machine",
       "normalized": "time-machine",
@@ -1135,6 +1333,39 @@
       "sha256": "1893f4fa05761280b042b7e39c91e068553ab498ff44e37641228e0b262aa8a6",
       "size": "493255",
       "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/unicodedata2-18.0.0-cp314-cp314-linux_wasm64.whl"
+    },
+    {
+      "filename": "uuid_utils-1.3.0-cp312-cp312-linux_wasm64.whl",
+      "name": "uuid_utils",
+      "normalized": "uuid-utils",
+      "version": "1.3.0",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "d77a59d65a84300e6041961fe7ad2e98ac3db3665d0a79ab449f340464f38ec0",
+      "size": "165635",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/uuid_utils-1.3.0-cp312-cp312-linux_wasm64.whl"
+    },
+    {
+      "filename": "uuid_utils-1.3.0-cp313-cp313-linux_wasm64.whl",
+      "name": "uuid_utils",
+      "normalized": "uuid-utils",
+      "version": "1.3.0",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "6fc3d3181286a67744e10084374aa618e028c685e311a9f52bee8a983b456c46",
+      "size": "165557",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/uuid_utils-1.3.0-cp313-cp313-linux_wasm64.whl"
+    },
+    {
+      "filename": "uuid_utils-1.3.0-cp314-cp314-linux_wasm64.whl",
+      "name": "uuid_utils",
+      "normalized": "uuid-utils",
+      "version": "1.3.0",
+      "abi": 2,
+      "requires_python": ">=3.10",
+      "sha256": "5d26f5a7cea39fa1a664addc91727c6866418a3365b39dc2af111dd47586e62e",
+      "size": "165557",
+      "url": "https://github.com/wasmos-pkgs/wheels/releases/download/wheels-v2/uuid_utils-1.3.0-cp314-cp314-linux_wasm64.whl"
     },
     {
       "filename": "websockets-17.4-cp312-cp312-linux_wasm64.whl",
