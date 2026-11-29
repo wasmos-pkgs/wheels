@@ -75,6 +75,7 @@ def load_toolchain_manifest(manifest_path: pathlib.Path = DEFAULT_MANIFEST) -> d
     return {
         "abi_major": abi_major,
         "repo": str(tc["repo"]),
+        "release": str(tc.get("release", "")).strip(),
         "postlink": str(tc["postlink"]),
         "llvm": str(tc["llvm"]),
         "musl": str(tc["musl"]),
@@ -163,24 +164,23 @@ def fetch_and_extract(
 
 
 def update_digests(manifest_path: pathlib.Path, cache_dir: pathlib.Path) -> None:
-    """Refresh `[toolchain.digests]` in `manifest_path` from each release's `SHA256SUMS.txt`."""
+    """Refresh `[toolchain.digests]` in `manifest_path` from release `SHA256SUMS.txt`."""
     data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     abi_major = int(data["abi"]["major"])  # type: ignore[index]
     tc = data["toolchain"]  # type: ignore[index]
     assert isinstance(tc, dict)
     repo = str(tc["repo"])
+    release = str(tc.get("release", "")).strip()
     tool_order = ("postlink", "llvm", "musl", "libcxx", "rustc")
 
     new_digests: list[tuple[str, str]] = []
     cache_dir.mkdir(parents=True, exist_ok=True)
-    for key in tool_order:
-        tag = str(tc.get(key, "")).strip()
-        if not tag:
-            continue
-        sums_url = f"https://github.com/{repo}/releases/download/{tag}/{tag}-SHA256SUMS.txt"
-        sums_path = cache_dir / f"{tag}-SHA256SUMS.txt"
+    if release:
+        sums_url = f"https://github.com/{repo}/releases/download/{release}/SHA256SUMS.txt"
+        sums_path = cache_dir / f"{release}-SHA256SUMS.txt"
         print(f"Fetching {sums_url}", flush=True)
         download_url(sums_url, sums_path)
+        prefixes = tuple(f"{str(tc.get(k, '')).strip()}-" for k in tool_order if str(tc.get(k, "")).strip())
         for line in sums_path.read_text(encoding="utf-8").splitlines():
             parts = line.strip().split()
             if len(parts) < 2:
@@ -189,7 +189,27 @@ def update_digests(manifest_path: pathlib.Path, cache_dir: pathlib.Path) -> None
             asset_name = parts[1]
             if asset_name.startswith("llvm-dev-"):
                 continue
+            if prefixes and not asset_name.startswith(prefixes):
+                continue
             new_digests.append((asset_name, f"sha256:{digest_hex}"))
+    else:
+        for key in tool_order:
+            tag = str(tc.get(key, "")).strip()
+            if not tag:
+                continue
+            sums_url = f"https://github.com/{repo}/releases/download/{tag}/{tag}-SHA256SUMS.txt"
+            sums_path = cache_dir / f"{tag}-SHA256SUMS.txt"
+            print(f"Fetching {sums_url}", flush=True)
+            download_url(sums_url, sums_path)
+            for line in sums_path.read_text(encoding="utf-8").splitlines():
+                parts = line.strip().split()
+                if len(parts) < 2:
+                    continue
+                digest_hex = normalize_sha256(parts[0])
+                asset_name = parts[1]
+                if asset_name.startswith("llvm-dev-"):
+                    continue
+                new_digests.append((asset_name, f"sha256:{digest_hex}"))
 
     lines = [
         "[abi]",
@@ -198,6 +218,8 @@ def update_digests(manifest_path: pathlib.Path, cache_dir: pathlib.Path) -> None
         "[toolchain]",
         f'repo = "{repo}"',
     ]
+    if release:
+        lines.append(f'release = "{release}"')
     for key in tool_order:
         val = str(tc.get(key, "")).strip()
         if val:
@@ -231,6 +253,7 @@ def main() -> None:
     manifest_path = args.manifest.resolve()
     cfg = load_toolchain_manifest(manifest_path)
     repo = str(cfg["repo"])
+    release = str(cfg.get("release", "")).strip()
     postlink_tag = str(cfg["postlink"])
     llvm_tag = str(cfg["llvm"])
     musl_tag = str(cfg["musl"])
@@ -245,12 +268,12 @@ def main() -> None:
     dest.mkdir(parents=True, exist_ok=True)
 
     hid = args.host
-    fetch_and_extract(repo, postlink_tag, f"{postlink_tag}-{hid}.tar.zst", cache_dir, dest, manifest_path=manifest_path)
-    fetch_and_extract(repo, llvm_tag, f"{llvm_tag}-{hid}.tar.zst", cache_dir, dest, manifest_path=manifest_path)
-    fetch_and_extract(repo, musl_tag, f"{musl_tag}-wasm64.tar.zst", cache_dir, dest, manifest_path=manifest_path)
+    fetch_and_extract(repo, release or postlink_tag, f"{postlink_tag}-{hid}.tar.zst", cache_dir, dest, manifest_path=manifest_path)
+    fetch_and_extract(repo, release or llvm_tag, f"{llvm_tag}-{hid}.tar.zst", cache_dir, dest, manifest_path=manifest_path)
+    fetch_and_extract(repo, release or musl_tag, f"{musl_tag}-wasm64.tar.zst", cache_dir, dest, manifest_path=manifest_path)
     if libcxx_tag:
-        fetch_and_extract(repo, libcxx_tag, f"{libcxx_tag}-wasm64.tar.zst", cache_dir, dest, manifest_path=manifest_path)
-    fetch_and_extract(repo, rustc_tag, f"{rustc_tag}-{hid}.tar.zst", cache_dir, dest / "rustc", manifest_path=manifest_path)
+        fetch_and_extract(repo, release or libcxx_tag, f"{libcxx_tag}-wasm64.tar.zst", cache_dir, dest, manifest_path=manifest_path)
+    fetch_and_extract(repo, release or rustc_tag, f"{rustc_tag}-{hid}.tar.zst", cache_dir, dest / "rustc", manifest_path=manifest_path)
 
     # Place wasmos-postlink beside clang so Clang locates it via GetProgramPath
     postlink_src = dest / "bin/wasmos-postlink"

@@ -849,7 +849,7 @@ def build_pyo3_wheel(
         env["RUSTC_BOOTSTRAP"] = "1"
         env["__CARGO_TESTS_ONLY_SRC_ROOT"] = str(rust_src_lib)
         env["PYO3_CONFIG_FILE"] = str(pyo3_cfg)
-        env["PYO3_NO_PYTHON"] = "1"
+        env.pop("PYO3_NO_PYTHON", None)
         env["PYO3_USE_ABI3_FORWARD_COMPATIBILITY"] = "1"
         env["PYTHON_SYS_EXECUTABLE"] = sys.executable
         env["CC_wasm64_submilli_linux_musl"] = str(tc_dir / f"bin/{TRIPLE}-clang")
