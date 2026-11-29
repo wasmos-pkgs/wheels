@@ -252,7 +252,7 @@ driver = "pyo3"
 [[wheel]]
 name = "orjson"
 pypi = "orjson"
-version = "latest"
+version = "3.11.8"
 driver = "pyo3"
 
 [[wheel]]

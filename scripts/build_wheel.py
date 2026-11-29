@@ -733,8 +733,14 @@ def prepare_libc_override(base_libc: pathlib.Path, lock_file: pathlib.Path | Non
     locked_ver = m.group(1)
     toml_path = base_libc / "Cargo.toml"
     base_m = re.search(r'^version\s*=\s*"([^"]+)"', toml_path.read_text(encoding="utf-8"), flags=re.MULTILINE)
-    if base_m and base_m.group(1) == locked_ver:
-        return base_libc
+    if base_m:
+        base_tuple = tuple(int(x) for x in base_m.group(1).split("."))
+        locked_tuple = tuple(int(x) for x in locked_ver.split("."))
+        # Never downgrade patched libc below the toolchain's bundled version (`-Z build-std`
+        # requires at least that version, e.g. 0.2.178 for rustc 1.94.1). Only bump upward
+        # when Cargo.lock pins a newer 0.2.x release.
+        if locked_tuple <= base_tuple:
+            return base_libc
     override_dir = base_libc.parent / "libc-overrides" / f"libc-{locked_ver}"
     if override_dir.is_dir():
         return override_dir
